@@ -139,11 +139,33 @@ public class MathFunctionsTest {
     }
 
     @Test
+    public void cotZeroIsNull() throws Exception {
+        Utils.assumeJdbcExtensions(conn);
+        ResultSet rs = stat.executeQuery("select cot(0), 1.0/tan(0)");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getObject(1)).isNull();
+        assertThat(rs.wasNull()).isTrue();
+        assertThat(rs.getObject(2)).isNull();
+        rs.close();
+    }
+
+    @Test
     public void coth() throws Exception {
         Utils.assumeJdbcExtensions(conn);
         ResultSet rs = stat.executeQuery("select coth(0.5)");
         assertThat(rs.next()).isTrue();
         assertThat(rs.getDouble(1)).isCloseTo(2.163953413738653, offset(0.000000000000001));
+        rs.close();
+    }
+
+    @Test
+    public void cothZeroIsNull() throws Exception {
+        Utils.assumeJdbcExtensions(conn);
+        ResultSet rs = stat.executeQuery("select coth(0), 1.0/tanh(0)");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getObject(1)).isNull();
+        assertThat(rs.wasNull()).isTrue();
+        assertThat(rs.getObject(2)).isNull();
         rs.close();
     }
 
