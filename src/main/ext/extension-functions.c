@@ -357,6 +357,36 @@ static void name(sqlite3_context *context, int argc, sqlite3_value **argv){\
   }\
 }\
 
+/*
+** Like GEN_MATH_WRAP_DOUBLE_1, but returns the reciprocal of function(rVal)
+** (eg: cot is 1/tan). SQLite defines division by zero as NULL, so a zero
+** denominator yields NULL here too instead of an IEEE infinity.
+*/
+#define GEN_MATH_WRAP_RECIPROCAL_1(name, function) \
+static void name(sqlite3_context *context, int argc, sqlite3_value **argv){\
+  double rVal = 0.0, val;\
+  assert( argc==1 );\
+  switch( sqlite3_value_type(argv[0]) ){\
+    case SQLITE_NULL: {\
+      sqlite3_result_null(context);\
+      break;\
+    }\
+    default: {\
+      rVal = sqlite3_value_double(argv[0]);\
+      errno = 0;\
+      val = function(rVal);\
+      if (errno != 0) {\
+        sqlite3_result_error(context, strerror(errno), errno);\
+      } else if (val == 0.0) {\
+        sqlite3_result_null(context);\
+      } else {\
+        sqlite3_result_double(context, 1.0/val);\
+      }\
+      break;\
+    }\
+  }\
+}\
+
 
 #ifndef SQLITE_ENABLE_MATH_FUNCTIONS
 /*
@@ -407,24 +437,16 @@ static double atanh(double x){
 GEN_MATH_WRAP_DOUBLE_1(atanhFunc, atanh)
 #endif
 
-/*
-** math.h doesn't require cot (cotangent) so it's defined here
-*/
-static double cot(double x){
-  return 1.0/tan(x);
-}
-
 #ifndef SQLITE_ENABLE_MATH_FUNCTIONS
 GEN_MATH_WRAP_DOUBLE_1(sinFunc, sin)
 GEN_MATH_WRAP_DOUBLE_1(cosFunc, cos)
 GEN_MATH_WRAP_DOUBLE_1(tanFunc, tan)
 #endif
 
-GEN_MATH_WRAP_DOUBLE_1(cotFunc, cot)
-
-static double coth(double x){
-  return 1.0/tanh(x);
-}
+/*
+** math.h doesn't require cot (cotangent) so it's defined here as 1/tan
+*/
+GEN_MATH_WRAP_RECIPROCAL_1(cotFunc, tan)
 
 /*
 ** Many systems don't have hyperbolic trigonometric functions so this will emulate
@@ -460,7 +482,8 @@ static double tanh(double x){
 GEN_MATH_WRAP_DOUBLE_1(tanhFunc, tanh)
 #endif
 
-GEN_MATH_WRAP_DOUBLE_1(cothFunc, coth)
+/* coth is 1/tanh */
+GEN_MATH_WRAP_RECIPROCAL_1(cothFunc, tanh)
 
 /*
 ** Some systems lack log in base 10. This will emulate it
