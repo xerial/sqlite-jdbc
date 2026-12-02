@@ -131,6 +131,18 @@ SQLite-native pragmas (`journal_mode`, `foreign_keys`, …) are documented at ht
 
 Driver-only keys (not SQLite PRAGMAs) include `open_mode`, `shared_cache`, `enable_load_extension`, `password`, `hexkey_mode`, `date_class`, `date_precision`, `date_string_format`, `transaction_mode`, `jdbc.explicit_readonly`, `jdbc.get_generated_keys`, and the `limit_*` keys below.
 
+## Comparing results with the SQLite shell or Fiddle
+
+Run `SELECT sqlite_version(), sqlite_source_id();` on both connections to identify the
+SQLite builds being compared. A shell or browser UI may also escape control characters
+when displaying results. To compare the bytes returned by SQLite for a text expression,
+wrap it in [`hex()`](https://www.sqlite.org/lang_corefunc.html#hex). For example:
+
+```sql
+SELECT hex(quote('L' || char(0x17) || 'A' || char(0x13) || '2'));
+-- 274C1741133227
+```
+
 ## How to Use Encrypted Databases
 *__Important: xerial/sqlite-jdbc does not support encryption out of the box, you need a special .dll/.so__*
 
