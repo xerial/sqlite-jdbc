@@ -1146,10 +1146,17 @@ static void rightFunc(sqlite3_context *context, int argc, sqlite3_value **argv){
   ze = zt;
   zt = z;
 
-  cc=c-l;
-  if(cc<0)
-    cc=0;
-  
+  if( l<0 ){
+    /* a negative length leaves nothing on the right; feeding it into the
+       subtraction below over-counts the skip and walks zt past the
+       terminating nul */
+    cc = c;
+  }else{
+    cc=c-l;
+    if(cc<0)
+      cc=0;
+  }
+
   while( cc-- > 0 ){
     sqliteNextChar(zt);
   }

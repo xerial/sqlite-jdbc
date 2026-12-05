@@ -140,6 +140,37 @@ public class ExtensionTest {
         rs.close();
     }
 
+    @Test
+    @DisabledInNativeImage // assertj Assumptions do not work in native-image tests
+    public void rightstrNegativeLengthReturnsEmptyString() throws Exception {
+        Utils.assumeJdbcExtensions(conn);
+
+        // rightstr counts the string's characters, then skips all but the last
+        // "length" of them from the left. A negative length made that skip
+        // count grow past the string's whole character count, so the skip loop
+        // walked the cursor beyond the terminating nul and the copy read off
+        // the end of the allocation: a segfault for large magnitudes, or an
+        // SQLITE_NOMEM error for small ones. A negative length leaves nothing
+        // to keep on the right, just as leftstr keeps nothing for a negative
+        // length from the left, so the answer is the empty string.
+        ResultSet rs = stat.executeQuery("select rightstr('abcdef', -1)");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString(1)).isEqualTo("");
+        rs.close();
+
+        // the magnitude from the crash report, one billion
+        rs = stat.executeQuery("select rightstr('abcdef', -1000000000)");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString(1)).isEqualTo("");
+        rs.close();
+
+        // positive lengths and multibyte input still count characters, not bytes
+        rs = stat.executeQuery("select rightstr('a£b€c', 2)");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString(1)).isEqualTo("€c");
+        rs.close();
+    }
+
     private void assertReturnsRow(String sql) throws Exception {
         try (ResultSet rs = stat.executeQuery(sql)) {
             assertThat(rs.next()).isTrue();
