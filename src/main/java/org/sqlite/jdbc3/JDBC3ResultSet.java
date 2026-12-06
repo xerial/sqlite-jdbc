@@ -179,7 +179,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getBoolean(int) */
     public boolean getBoolean(int col) throws SQLException {
-        return getInt(col) != 0;
+        return getLong(col) != 0;
     }
 
     /** @see java.sql.ResultSet#getBoolean(java.lang.String) */
@@ -204,7 +204,11 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getByte(int) */
     public byte getByte(int col) throws SQLException {
-        return (byte) getInt(col);
+        long value = safeGetLongCol(col);
+        if (value < Byte.MIN_VALUE || value > Byte.MAX_VALUE) {
+            throw outOfRange(value, "byte");
+        }
+        return (byte) value;
     }
 
     /** @see java.sql.ResultSet#getByte(java.lang.String) */
@@ -329,7 +333,11 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getInt(int) */
     public int getInt(int col) throws SQLException {
-        return stmt.pointer.safeRunInt((db, ptr) -> db.column_int(ptr, markCol(col)));
+        long value = safeGetLongCol(col);
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw outOfRange(value, "int");
+        }
+        return (int) value;
     }
 
     /** @see java.sql.ResultSet#getInt(java.lang.String) */
@@ -349,7 +357,11 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getShort(int) */
     public short getShort(int col) throws SQLException {
-        return (short) getInt(col);
+        long value = safeGetLongCol(col);
+        if (value < Short.MIN_VALUE || value > Short.MAX_VALUE) {
+            throw outOfRange(value, "short");
+        }
+        return (short) value;
     }
 
     /** @see java.sql.ResultSet#getShort(java.lang.String) */
@@ -978,6 +990,14 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     private long safeGetLongCol(int col) throws SQLException {
         return stmt.pointer.safeRunLong((db, ptr) -> db.column_long(ptr, markCol(col)));
+    }
+
+    /**
+     * SQLite stores every integer as 64 bits and sqlite3_column_int simply casts it, so the
+     * narrower getters read the value as a long and refuse anything that does not fit.
+     */
+    private static SQLException outOfRange(long value, String type) {
+        return new SQLException("Bad value for type " + type + " : " + value + " is out of range");
     }
 
     private double safeGetDoubleCol(int col) throws SQLException {
