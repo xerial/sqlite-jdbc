@@ -407,4 +407,44 @@ class ResultSetTest {
             assertThat(((CoreResultSet) rs).cols).isNull();
         }
     }
+
+    @Test
+    void integerGettersRejectValuesOutsideTheRequestedType() throws SQLException {
+        try (ResultSet rs =
+                stat.executeQuery(
+                        "select 3900000000, 4294967296, -2147483649, 1e10, 40000, 200,"
+                                + " 2147483647, -2147483648, 32767, -32768, 127, -128")) {
+            assertThat(rs.next()).isTrue();
+
+            // values that only fit a long used to come back as their low 32 bits
+            assertThat(rs.getLong(1)).isEqualTo(3900000000L);
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> rs.getInt(1))
+                    .withMessageContaining("3900000000 is out of range");
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> rs.getObject(1, Integer.class));
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getShort(1));
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getByte(1));
+
+            // 2^32 was cut to 0, which also made getBoolean report it as false
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getInt(2));
+            assertThat(rs.getBoolean(2)).isTrue();
+
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getInt(3));
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getInt(4));
+
+            assertThat(rs.getInt(5)).isEqualTo(40000);
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getShort(5));
+            assertThat(rs.getShort(6)).isEqualTo((short) 200);
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getByte(6));
+
+            // the bounds of each type are still accepted
+            assertThat(rs.getInt(7)).isEqualTo(Integer.MAX_VALUE);
+            assertThat(rs.getInt(8)).isEqualTo(Integer.MIN_VALUE);
+            assertThat(rs.getShort(9)).isEqualTo(Short.MAX_VALUE);
+            assertThat(rs.getShort(10)).isEqualTo(Short.MIN_VALUE);
+            assertThat(rs.getByte(11)).isEqualTo(Byte.MAX_VALUE);
+            assertThat(rs.getByte(12)).isEqualTo(Byte.MIN_VALUE);
+        }
+    }
 }
