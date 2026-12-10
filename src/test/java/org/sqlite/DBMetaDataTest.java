@@ -970,6 +970,50 @@ public class DBMetaDataTest {
         importedKeys.close();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void foreignKeysWithImplicitParentColumns(boolean imported) throws SQLException {
+        stat.executeUpdate(
+                "CREATE TABLE album (disc INTEGER, artist TEXT, PRIMARY KEY (artist DESC, disc))");
+        stat.executeUpdate(
+                "CREATE TABLE track (name TEXT, volume INTEGER, FOREIGN KEY (name, volume) REFERENCES album)");
+
+        try (ResultSet keys =
+                imported
+                        ? meta.getImportedKeys(null, null, "track")
+                        : meta.getExportedKeys(null, null, "album")) {
+            assertThat(keys.next()).isTrue();
+            assertThat(keys.getShort("KEY_SEQ")).isEqualTo((short) 1);
+            assertThat(keys.getString("FKCOLUMN_NAME")).isEqualTo("name");
+            assertThat(keys.getString("PKCOLUMN_NAME")).isEqualTo("artist");
+            assertThat(keys.next()).isTrue();
+            assertThat(keys.getShort("KEY_SEQ")).isEqualTo((short) 2);
+            assertThat(keys.getString("FKCOLUMN_NAME")).isEqualTo("volume");
+            assertThat(keys.getString("PKCOLUMN_NAME")).isEqualTo("disc");
+            assertThat(keys.next()).isFalse();
+        }
+    }
+
+    @Test
+    public void foreignKeysWithShadowedParentAndChild() throws SQLException {
+        stat.executeUpdate("CREATE TABLE album (id INTEGER PRIMARY KEY)");
+        stat.executeUpdate("CREATE TABLE track (album_id REFERENCES album)");
+        stat.executeUpdate("CREATE TEMP TABLE album (code TEXT PRIMARY KEY)");
+        stat.executeUpdate("CREATE TEMP TABLE track (album_code REFERENCES album)");
+
+        // The unqualified track is the temporary one. Exported keys enumerate main tables.
+        try (ResultSet keys = meta.getImportedKeys(null, null, "track")) {
+            assertThat(keys.next()).isTrue();
+            assertThat(keys.getString("FKCOLUMN_NAME")).isEqualTo("album_code");
+            assertThat(keys.getString("PKCOLUMN_NAME")).isEqualTo("code");
+        }
+        try (ResultSet keys = meta.getExportedKeys(null, null, "album")) {
+            assertThat(keys.next()).isTrue();
+            assertThat(keys.getString("FKCOLUMN_NAME")).isEqualTo("album_id");
+            assertThat(keys.getString("PKCOLUMN_NAME")).isEqualTo("id");
+        }
+    }
+
     @Test
     public void getImportedKeysColsForMultipleImports() throws SQLException {
 
