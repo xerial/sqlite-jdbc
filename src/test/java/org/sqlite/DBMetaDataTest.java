@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.StringJoiner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -673,6 +674,24 @@ public class DBMetaDataTest {
         assertThat(rs.getString(4)).as("second column is named 'bar'").isEqualTo("bar");
         assertThat(rs.getString(24)).as("second column is generated").isEqualTo("YES");
         assertThat(rs.next()).isFalse();
+    }
+
+    @Test
+    public void getColumnsBeyondCompoundSelectLimit() throws SQLException {
+        StringJoiner columns = new StringJoiner(",");
+        for (int i = 1; i <= 501; i++) {
+            columns.add("c" + i);
+        }
+        stat.executeUpdate("create table wide (" + columns + ")");
+
+        try (ResultSet rs = meta.getColumns(null, null, "wide", null)) {
+            for (int i = 1; i <= 501; i++) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("COLUMN_NAME")).isEqualTo("c" + i);
+                assertThat(rs.getInt("ORDINAL_POSITION")).isEqualTo(i);
+            }
+            assertThat(rs.next()).isFalse();
+        }
     }
 
     @Test

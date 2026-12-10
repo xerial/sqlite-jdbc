@@ -919,24 +919,11 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
         // parameter is unknown
         checkOpen();
 
-        StringBuilder sql = new StringBuilder(700);
-        sql.append("select null as TABLE_CAT, null as TABLE_SCHEM, tblname as TABLE_NAME, ")
-                .append(
-                        "cn as COLUMN_NAME, ct as DATA_TYPE, tn as TYPE_NAME, colSize as COLUMN_SIZE, ")
-                .append(
-                        "2000000000 as BUFFER_LENGTH, colDecimalDigits as DECIMAL_DIGITS, 10   as NUM_PREC_RADIX, ")
-                .append("colnullable as NULLABLE, null as REMARKS, colDefault as COLUMN_DEF, ")
-                .append(
-                        "0    as SQL_DATA_TYPE, 0    as SQL_DATETIME_SUB, 2000000000 as CHAR_OCTET_LENGTH, ")
-                .append(
-                        "ordpos as ORDINAL_POSITION, (case colnullable when 0 then 'NO' when 1 then 'YES' else '' end)")
-                .append("    as IS_NULLABLE, null as SCOPE_CATALOG, null as SCOPE_SCHEMA, ")
-                .append("null as SCOPE_TABLE, null as SOURCE_DATA_TYPE, ")
-                .append(
-                        "(case colautoincrement when 0 then 'NO' when 1 then 'YES' else '' end) as IS_AUTOINCREMENT, ")
-                .append(
-                        "(case colgenerated when 0 then 'NO' when 1 then 'YES' else '' end) as IS_GENERATEDCOLUMN from (");
-
+        // A SELECT for each column would hit SQLite's compound SELECT limit.
+        StringBuilder sql =
+                new StringBuilder(
+                        "with column_data(ordpos, colnullable, ct, colSize, colDecimalDigits, tblname, cn, tn,"
+                                + " colDefault, colautoincrement, colgenerated) as (");
         boolean colFound = false;
 
         ResultSet rs = null;
@@ -994,11 +981,6 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                         if (colNotNull != null) {
                             colNullable = colNotNull.equals("0") ? 1 : 0;
                         }
-
-                        if (colFound) {
-                            sql.append(" union all ");
-                        }
-                        colFound = true;
 
                         // default values
                         int iColumnSize = 2000000000;
@@ -1084,40 +1066,35 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                             colGenerated = 1;
                         }
 
-                        sql.append("select ")
-                                .append(i + 1)
-                                .append(" as ordpos, ")
-                                .append(colNullable)
-                                .append(" as colnullable,")
-                                .append(colJavaType)
-                                .append(" as ct, ")
-                                .append(iColumnSize)
-                                .append(" as colSize, ")
-                                .append(iDecimalDigits)
-                                .append(" as colDecimalDigits, ")
-                                .append("'")
-                                .append(escape(tableName))
-                                .append("' as tblname, ")
-                                .append("'")
-                                .append(escape(colName))
-                                .append("' as cn, ")
-                                .append("'")
-                                .append(escape(colType))
-                                .append("' as tn, ")
-                                .append(quote(colDefault == null ? null : escape(colDefault)))
-                                .append(" as colDefault,")
-                                .append(colAutoIncrement)
-                                .append(" as colautoincrement,")
-                                .append(colGenerated)
-                                .append(" as colgenerated");
-
-                        if (colNamePattern != null) {
-                            sql.append(" where upper(cn) like upper('")
-                                    .append(escape(colNamePattern))
-                                    .append("') ESCAPE '")
-                                    .append(getSearchStringEscape())
-                                    .append("'");
+                        if (colFound) {
+                            sql.append(", ");
+                        } else {
+                            sql.append("values ");
+                            colFound = true;
                         }
+                        sql.append('(')
+                                .append(i + 1)
+                                .append(',')
+                                .append(colNullable)
+                                .append(',')
+                                .append(colJavaType)
+                                .append(',')
+                                .append(iColumnSize)
+                                .append(',')
+                                .append(iDecimalDigits)
+                                .append(",'")
+                                .append(escape(tableName))
+                                .append("','")
+                                .append(escape(colName))
+                                .append("','")
+                                .append(escape(colType))
+                                .append("',")
+                                .append(quote(colDefault == null ? null : escape(colDefault)))
+                                .append(',')
+                                .append(colAutoIncrement)
+                                .append(',')
+                                .append(colGenerated)
+                                .append(')');
                     }
                 }
             }
@@ -1131,12 +1108,34 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
             }
         }
 
-        if (colFound) {
-            sql.append(") order by TABLE_SCHEM, TABLE_NAME, ORDINAL_POSITION;");
-        } else {
+        if (!colFound) {
             sql.append(
-                    "select null as ordpos, null as colnullable, null as ct, null as colsize, null as colDecimalDigits, null as tblname, null as cn, null as tn, null as colDefault, null as colautoincrement, null as colgenerated) limit 0;");
+                    "select null, null, null, null, null, null, null, null, null, null, null where 0");
         }
+        sql.append(") select null as TABLE_CAT, null as TABLE_SCHEM, tblname as TABLE_NAME, ")
+                .append(
+                        "cn as COLUMN_NAME, ct as DATA_TYPE, tn as TYPE_NAME, colSize as COLUMN_SIZE, ")
+                .append(
+                        "2000000000 as BUFFER_LENGTH, colDecimalDigits as DECIMAL_DIGITS, 10   as NUM_PREC_RADIX, ")
+                .append("colnullable as NULLABLE, null as REMARKS, colDefault as COLUMN_DEF, ")
+                .append(
+                        "0    as SQL_DATA_TYPE, 0    as SQL_DATETIME_SUB, 2000000000 as CHAR_OCTET_LENGTH, ")
+                .append(
+                        "ordpos as ORDINAL_POSITION, (case colnullable when 0 then 'NO' when 1 then 'YES' else '' end)")
+                .append("    as IS_NULLABLE, null as SCOPE_CATALOG, null as SCOPE_SCHEMA, ")
+                .append("null as SCOPE_TABLE, null as SOURCE_DATA_TYPE, ")
+                .append(
+                        "(case colautoincrement when 0 then 'NO' when 1 then 'YES' else '' end) as IS_AUTOINCREMENT, ")
+                .append(
+                        "(case colgenerated when 0 then 'NO' when 1 then 'YES' else '' end) as IS_GENERATEDCOLUMN from column_data");
+        if (colNamePattern != null) {
+            sql.append(" where upper(cn) like upper('")
+                    .append(escape(colNamePattern))
+                    .append("') ESCAPE '")
+                    .append(getSearchStringEscape())
+                    .append("'");
+        }
+        sql.append(" order by TABLE_SCHEM, TABLE_NAME, ORDINAL_POSITION");
 
         Statement stat = conn.createStatement();
         return ((CoreStatement) stat).executeQuery(sql.toString(), true);
