@@ -30,7 +30,13 @@ public class NativeDBTraceLogTest {
                 "pragma key('secret')",
                 "pragma textkey = secret",
                 "Pragma HexReKey = 'secret'",
-                "pragma textrekey = x'secret'"
+                "pragma textrekey = x'secret'",
+                "pragma \"main\".key = 'secret'",
+                "pragma [main].key = 'secret'",
+                "pragma `main`.key = 'secret'",
+                "attach database 'enc.db' as enc key 'secret'",
+                "ATTACH 'enc.db' AS enc KEY 'secret'",
+                "attach database 'enc.db' as enc key x'secret'"
             })
     public void redactSecretsHidesKeyValue(String sql) {
         String redacted = NativeDB.redactSecrets(sql);
@@ -52,13 +58,33 @@ public class NativeDBTraceLogTest {
                 .isEqualTo("pragma hexrekey = '***'; select 1");
     }
 
+    @Test
+    public void redactSecretsHidesTheKeyOfAnAttachedDatabase() {
+        assertThat(NativeDB.redactSecrets("attach database 'enc.db' as enc key 'secret'"))
+                .isEqualTo("attach database 'enc.db' as enc key '***'");
+        String twoAttaches = "attach 'a.db' as a key 'one'; attach 'b.db' as b key 'two'";
+        assertThat(NativeDB.redactSecrets(twoAttaches))
+                .isEqualTo("attach 'a.db' as a key '***'; attach 'b.db' as b key '***'");
+        assertThat(NativeDB.redactSecrets("attach database 'my key file.db' as x"))
+                .isEqualTo("attach database 'my key file.db' as x");
+    }
+
+    @Test
+    public void redactSecretsHandlesVeryLongAttachKey() {
+        String key = String.join("", java.util.Collections.nCopies(200_000, "a''b"));
+        assertThat(NativeDB.redactSecrets("attach 'enc.db' as enc key '" + key + "'"))
+                .isEqualTo("attach 'enc.db' as enc key '***'");
+    }
+
     @ParameterizedTest
     @ValueSource(
             strings = {
                 "select key from t",
                 "pragma journal_mode = wal",
                 "pragma foreign_keys = on",
-                "select 1 from sqlite_schema"
+                "select 1 from sqlite_schema",
+                "attach database 'plain.db' as plain",
+                "select 'attach x as y key 1'"
             })
     public void redactSecretsLeavesOtherStatementsUnchanged(String sql) {
         assertThat(NativeDB.redactSecrets(sql)).isEqualTo(sql);

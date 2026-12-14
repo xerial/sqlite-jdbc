@@ -37,14 +37,39 @@ public final class NativeDB extends DB {
     private static final int DEFAULT_BACKUP_NUM_BUSY_BEFORE_FAIL = 3;
     private static final int DEFAULT_PAGES_PER_BACKUP_STEP = 100;
 
+    /** Matches a single or double quoted SQL string, embedded doubled quotes included. */
+    private static final String QUOTED_STRING = "'(?:[^']++|'')*+'|\"(?:[^\"]++|\"\")*+\"";
+
+    /** Matches an encryption key, either quoted or as a bare token. */
+    private static final String SECRET_VALUE = "(" + QUOTED_STRING + "|[^\\s;)]++)";
+
+    /** Matches the schema an encryption key pragma is qualified with, bare or quoted. */
+    private static final String SCHEMA_NAME =
+            "(?:\\w++|\"(?:[^\"]++|\"\")*+\"|`(?:[^`]++|``)*+`|\\[[^\\]]*+\\])";
+
     /**
      * Matches the value of the encryption key pragmas (key, hexkey, textkey, rekey, hexrekey,
      * textrekey), in both the {@code pragma key = value} and {@code pragma key(value)} forms.
      */
     private static final Pattern SECRET_PRAGMA =
             Pattern.compile(
-                    "(\\bpragma\\s+(?:\\w+\\s*\\.\\s*)?(?:hex|text)?(?:re)?key\\s*(?:=\\s*|\\(\\s*))"
-                            + "('(?:[^']++|'')*+'|\"(?:[^\"]++|\"\")*+\"|[^\\s;)]++)",
+                    "(\\bpragma\\s+(?:"
+                            + SCHEMA_NAME
+                            + "\\s*\\.\\s*)?(?:hex|text)?(?:re)?key\\s*(?:=\\s*|\\(\\s*))"
+                            + SECRET_VALUE,
+                    Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Matches the value of the KEY clause of an ATTACH statement, which carries the encryption key
+     * of the attached database. The file name and the schema name are consumed as whole string
+     * literals so that a KEY inside either of them is not read as the keyword.
+     */
+    private static final Pattern SECRET_ATTACH_KEY =
+            Pattern.compile(
+                    "((?:\\A|;)\\s*+attach\\s++(?:database\\s++)?(?:"
+                            + QUOTED_STRING
+                            + "|[^;'\"])*\\bkey\\b\\s*+)"
+                            + SECRET_VALUE,
                     Pattern.CASE_INSENSITIVE);
 
     /** SQLite connection handle. */
@@ -113,7 +138,8 @@ public final class NativeDB extends DB {
     synchronized native int _exec_utf8(byte[] sqlUtf8) throws SQLException;
 
     /**
-     * Hides the value of encryption key pragmas so that it does not appear in trace logs.
+     * Hides the value of encryption keys so that they do not appear in trace logs, both the key
+     * pragmas and the KEY clause of an ATTACH statement.
      *
      * @param sql the SQL statement to log
      * @return the statement with key values replaced by {@code '***'}
@@ -122,7 +148,8 @@ public final class NativeDB extends DB {
         if (sql == null) {
             return null;
         }
-        return SECRET_PRAGMA.matcher(sql).replaceAll("$1'***'");
+        String redacted = SECRET_PRAGMA.matcher(sql).replaceAll("$1'***'");
+        return SECRET_ATTACH_KEY.matcher(redacted).replaceAll("$1'***'");
     }
 
     /** @see org.sqlite.core.DB#shared_cache(boolean) */
