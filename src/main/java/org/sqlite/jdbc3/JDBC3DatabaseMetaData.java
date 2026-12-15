@@ -1284,7 +1284,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
 
             // find imported keys for each table
             for (String tbl : tableList) {
-                final ImportedKeyFinder impFkFinder = new ImportedKeyFinder(tbl);
+                final ImportedKeyFinder impFkFinder = new ImportedKeyFinder(tbl, "main");
                 List<ForeignKey> fkNames = impFkFinder.getFkList();
 
                 for (ForeignKey foreignKey : fkNames) {
@@ -1298,11 +1298,13 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                         int keySeq = j + 1;
                         String[] columnMapping = foreignKey.getColumnMapping(j);
                         String PKColName = columnMapping[1];
-                        PKColName = (PKColName == null) ? "" : PKColName;
+                        if (PKColName == null) {
+                            PKColName = impFkFinder.getImplicitParentColumn(PKTabName, keySeq);
+                        }
                         String FKColName = columnMapping[0];
                         FKColName = (FKColName == null) ? "" : FKColName;
 
-                        boolean usePkName = false;
+                        boolean usePkName = columnMapping[1] == null && PKColName != null;
                         for (String pkColumn : pkColumns) {
                             if (pkColumn != null && pkColumn.equalsIgnoreCase(PKColName)) {
                                 usePkName = true;
@@ -1319,9 +1321,9 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                                 .append(escape(tbl))
                                 .append("' as fkt, '")
                                 .append(escape(FKColName))
-                                .append("' as fcn, '")
-                                .append(escape(PKColName))
-                                .append("' as pcn, '")
+                                .append("' as fcn, ")
+                                .append(quote(escape(PKColName)))
+                                .append(" as pcn, '")
                                 .append(escape(pkName))
                                 .append("' as pkn, ")
                                 .append(RULE_MAP.get(foreignKey.getOnUpdate()))
@@ -1449,10 +1451,10 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
             try {
                 PrimaryKeyFinder pkFinder = new PrimaryKeyFinder(PKTabName);
                 pkName = pkFinder.getName();
-                if (PKColName == null) {
-                    PKColName = pkFinder.getColumns()[0];
-                }
             } catch (SQLException ignored) {
+            }
+            if (PKColName == null) {
+                PKColName = impFkFinder.getImplicitParentColumn(PKTabName, keySeq);
             }
 
             String updateRule = rs.getString(6);
@@ -1472,9 +1474,9 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                     .append(escape(PKTabName))
                     .append("' as ptn, '")
                     .append(escape(FKColName))
-                    .append("' as fcn, '")
-                    .append(escape(PKColName))
-                    .append("' as pcn,")
+                    .append("' as fcn, ")
+                    .append(quote(escape(PKColName)))
+                    .append(" as pcn,")
                     .append("case '")
                     .append(escape(updateRule))
                     .append("'")
@@ -2060,6 +2062,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
     }
 
     class ImportedKeyFinder {
+        private String fkTableSchema;
 
         /** Pattern used to extract a named primary key. */
         private final Pattern FK_NAMED_PATTERN =
@@ -2071,6 +2074,11 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
         private final List<ForeignKey> fkList = new ArrayList<>();
 
         public ImportedKeyFinder(String table) throws SQLException {
+            this(table, null);
+        }
+
+        private ImportedKeyFinder(String table, String schema) throws SQLException {
+            this.fkTableSchema = schema;
 
             if (table == null || table.trim().length() == 0) {
                 throw new SQLException("Invalid table name: '" + table + "'");
@@ -2083,9 +2091,11 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
             try (Statement stat = conn.createStatement();
                     ResultSet rs =
                             stat.executeQuery(
-                                    "pragma foreign_key_list('"
-                                            + escape(this.fkTableName.toLowerCase())
-                                            + "')")) {
+                                    "pragma "
+                                            + (schema == null ? "" : quote(escape(schema)) + ".")
+                                            + "foreign_key_list("
+                                            + quote(escape(this.fkTableName))
+                                            + ")")) {
 
                 int prevFkId = -1;
                 int count = 0;
@@ -2120,6 +2130,64 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                     }
                 }
             }
+        }
+
+        private String getImplicitParentColumn(String parent, int keySeq) throws SQLException {
+            try (Statement stat = conn.createStatement()) {
+                if (fkTableSchema == null) {
+                    fkTableSchema = findChildSchema(stat);
+                }
+                if (fkTableSchema != null) {
+                    try (ResultSet columns =
+                            stat.executeQuery(
+                                    "pragma "
+                                            + quote(escape(fkTableSchema))
+                                            + ".table_info("
+                                            + quote(escape(parent))
+                                            + ")")) {
+                        while (columns.next()) {
+                            if (columns.getInt("pk") == keySeq) {
+                                return columns.getString("name");
+                            }
+                        }
+                    }
+                }
+                return null;
+            }
+        }
+
+        // A foreign key references the parent in the same database as the child.
+        // Match the lookup order of the unqualified foreign_key_list pragma.
+        private String findChildSchema(Statement stat) throws SQLException {
+            List<String> schemas = new ArrayList<>();
+            try (ResultSet dbs = stat.executeQuery("pragma database_list")) {
+                while (dbs.next()) {
+                    String name = dbs.getString("name");
+                    if ("temp".equals(name)) {
+                        schemas.add(0, name);
+                    } else {
+                        schemas.add(name);
+                    }
+                }
+            }
+            if (schemas.size() == 1) {
+                return schemas.get(0);
+            }
+            for (String schema : schemas) {
+                try (ResultSet tables =
+                        stat.executeQuery(
+                                "select 1 from "
+                                        + quote(escape(schema))
+                                        + ".sqlite_master"
+                                        + " where type = 'table' and name = "
+                                        + quote(escape(fkTableName))
+                                        + " collate nocase")) {
+                    if (tables.next()) {
+                        return schema;
+                    }
+                }
+            }
+            return null;
         }
 
         private List<String> getForeignKeyNames(String tbl) throws SQLException {
