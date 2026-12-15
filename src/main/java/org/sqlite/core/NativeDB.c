@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <limits.h>
 #include "NativeDB.h"
 #include "sqlite3.h"
 
@@ -1923,7 +1924,19 @@ JNIEXPORT jbyteArray JNICALL Java_org_sqlite_core_NativeDB_serialize(JNIEnv *env
    }
    (*env)->ReleaseStringUTFChars(env, jschema, schema);
 
-   jbyteArray jbuff =  (*env)->NewByteArray(env, size);
+   // NewByteArray takes a 32-bit length while the memcpy below copies the full 64-bit
+   // size, so a serialisation that does not fit a java byte[] has to be refused here.
+   if (size > (sqlite3_int64) INT_MAX)
+   {
+      if (need_free)
+      {
+         sqlite3_free(buff);
+      }
+      throwex_msg(env, "Database is too large to serialize");
+      return NULL;
+   }
+
+   jbyteArray jbuff =  (*env)->NewByteArray(env, (jsize) size);
    if (jbuff!=NULL) 
    {
       void *jbuff_pointer = (*env)->GetPrimitiveArrayCritical(env, jbuff, NULL);
