@@ -382,4 +382,57 @@ public class TransactionTest {
         rs.close();
         con.close();
     }
+
+    /**
+     * A setAutoCommit(false) that fails because another connection holds a write lock must leave
+     * the connection's auto-commit state untouched, so that the next attempt still issues BEGIN and
+     * the unit of work is actually atomic. See issue #1530.
+     */
+    @Test
+    public void failedSetAutoCommitLeavesAutoCommitStateUnchanged(@TempDir File tempDir)
+            throws Exception {
+        File dbFile = File.createTempFile("test-busy", ".db", tempDir);
+        String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+
+        SQLiteConfig config = new SQLiteConfig();
+        config.setTransactionMode(TransactionMode.IMMEDIATE);
+        // Fail immediately rather than waiting, so the test is deterministic.
+        config.setBusyTimeout(0);
+
+        try (Connection blocker = DriverManager.getConnection(url);
+                Connection conn = DriverManager.getConnection(url, config.toProperties())) {
+
+            try (Statement setup = blocker.createStatement()) {
+                setup.execute("create table test (c1);");
+            }
+
+            // Take a write lock on another connection and hold it.
+            blocker.setAutoCommit(false);
+            try (Statement blocking = blocker.createStatement()) {
+                blocking.execute("insert into test values (1);");
+            }
+
+            // BEGIN IMMEDIATE cannot acquire the lock, so this must fail.
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> conn.setAutoCommit(false));
+
+            // The failure must not have moved the connection's state.
+            assertThat(conn.getAutoCommit()).isTrue();
+
+            blocker.commit();
+
+            // The retry must now genuinely open a transaction, so the rollback discards the row.
+            conn.setAutoCommit(false);
+            try (Statement stat = conn.createStatement()) {
+                stat.execute("insert into test values (2);");
+            }
+            conn.rollback();
+
+            try (Statement check = blocker.createStatement();
+                    ResultSet rs = check.executeQuery("select count(*) from test where c1 = 2;")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isZero();
+            }
+        }
+    }
 }

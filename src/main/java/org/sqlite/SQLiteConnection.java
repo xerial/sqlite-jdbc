@@ -358,14 +358,15 @@ public abstract class SQLiteConnection implements Connection {
         checkOpen();
         if (connectionConfig.isAutoCommit() == ac) return;
 
-        connectionConfig.setAutoCommit(ac);
-        // db.exec(connectionConfig.isAutoCommit() ? "commit;" : this.transactionPrefix(), ac);
-
-        if (this.getConnectionConfig().isAutoCommit()) {
+        if (ac) {
+            connectionConfig.setAutoCommit(true);
             db.exec("commit;", ac);
             this.currentTransactionMode = null;
         } else {
+            // Only leave auto-commit mode once the transaction has actually been opened. If BEGIN
+            // fails (e.g. SQLITE_BUSY), a later setAutoCommit(false) must be able to retry it.
             db.exec(this.transactionPrefix(), ac);
+            connectionConfig.setAutoCommit(false);
             this.currentTransactionMode = this.getConnectionConfig().getTransactionMode();
         }
     }
