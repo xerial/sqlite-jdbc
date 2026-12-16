@@ -1058,20 +1058,21 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                                 }
                                 // try to parse the values
                                 try {
-                                    int iInteger = Integer.parseUnsignedInt(sInteger.trim());
+                                    int iInteger = parseDimension(sInteger);
                                     // parse decimals?
                                     if (sDecimal != null) {
-                                        iDecimalDigits = Integer.parseUnsignedInt(sDecimal.trim());
+                                        int iDecimals = parseDimension(sDecimal);
                                         // columns size equals sum of integer and decimal part
                                         // of dimension
-                                        iColumnSize = iInteger + iDecimalDigits;
+                                        iColumnSize = Math.addExact(iInteger, iDecimals);
+                                        iDecimalDigits = iDecimals;
                                     } else {
                                         // no decimals
                                         iDecimalDigits = 0;
                                         // columns size equals dimension
                                         iColumnSize = iInteger;
                                     }
-                                } catch (NumberFormatException ex) {
+                                } catch (ArithmeticException | NumberFormatException ex) {
                                     // just ignore invalid dimension formats here
                                 }
                             }
@@ -1140,6 +1141,24 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
 
         Statement stat = conn.createStatement();
         return ((CoreStatement) stat).executeQuery(sql.toString(), true);
+    }
+
+    /**
+     * Reads one value of a declared type dimension. The declared type is kept in the schema as it
+     * was written, so the text between the parentheses is not known to fit an int, and {@link
+     * Integer#parseUnsignedInt(String)} on its own would accept up to 4294967295 and return the
+     * wrapped, negative value.
+     *
+     * @param value the dimension as it appears in the declared type
+     * @return the dimension
+     * @throws NumberFormatException if the value is not a number that fits a non-negative int
+     */
+    private static int parseDimension(String value) {
+        int dimension = Integer.parseUnsignedInt(value.trim());
+        if (dimension < 0) {
+            throw new NumberFormatException("dimension out of range: " + value.trim());
+        }
+        return dimension;
     }
 
     /**

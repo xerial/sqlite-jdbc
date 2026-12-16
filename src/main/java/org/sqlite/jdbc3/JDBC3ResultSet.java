@@ -786,7 +786,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
         if (declType != null) {
             Matcher matcher = COLUMN_PRECISION.matcher(declType);
 
-            return matcher.find() ? Integer.parseInt(matcher.group(1).split(",")[0].trim()) : 0;
+            return matcher.find() ? declaredDimension(matcher.group(1).split(",")[0]) : 0;
         }
 
         return 0;
@@ -814,12 +814,29 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
                 String[] array = matcher.group(1).split(",");
 
                 if (array.length == 2) {
-                    return Integer.parseInt(array[1].trim());
+                    return declaredDimension(array[1]);
                 }
             }
         }
 
         return 0;
+    }
+
+    /**
+     * Reads one value of a declared type dimension. The declared type is kept in the schema as it
+     * was written, so the text between the parentheses is not known to be a number that fits an
+     * int, and anything else leaves the dimension unknown.
+     *
+     * @param value the dimension as it appears in the declared type
+     * @return the dimension, or 0 if it is not a non-negative int
+     */
+    private static int declaredDimension(String value) {
+        try {
+            int dimension = Integer.parseInt(value.trim());
+            return dimension < 0 ? 0 : dimension;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** @see java.sql.ResultSetMetaData#getSchemaName(int) */
