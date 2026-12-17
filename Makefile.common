@@ -259,7 +259,10 @@ Windows-aarch64_SQLITE_FLAGS :=
 CC        := $($(target)_CC)
 STRIP     := $($(target)_STRIP)
 CCFLAGS   := $($(target)_CCFLAGS) 
-LINKFLAGS := $($(target)_LINKFLAGS) 
+LINKFLAGS := $($(target)_LINKFLAGS)
+ifneq ($(filter Linux Linux-Musl Linux-Android,$(OS_NAME)),)
+LINKFLAGS += -Wl,-z,relro,-z,now
+endif
 LIBNAME   := $($(target)_LIBNAME)
 SQLITE_FLAGS := $($(target)_SQLITE_FLAGS)
 SQLITE_SRC_PREFIX = sqlite-src-$(shell ./amalgamation_version.sh $(version))
