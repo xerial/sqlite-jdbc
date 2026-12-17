@@ -1,12 +1,14 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.assertj.core.data.Offset.offset;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -253,6 +255,24 @@ public class ExtensionTest {
         assertThat(rs.getString(2)).isEqualTo("abc");
         assertThat(rs.getString(3)).isEqualTo("");
         rs.close();
+    }
+
+    @Test
+    @DisabledInNativeImage // assertj Assumptions do not work in native-image tests
+    public void replicateOversizedResultRaisesTooBig() throws Exception {
+        Utils.assumeJdbcExtensions(conn);
+
+        // replicate computed the result length as (length * n) in a 64-bit
+        // variable but passed it to sqlite3_malloc, which takes a 32-bit int.
+        // For results above 2^31-1 bytes the allocation size was truncated to
+        // a smaller value and the copy loop wrote the full 64-bit length,
+        // overrunning the buffer and crashing the JVM. The length is now
+        // checked against the connection's SQLITE_LIMIT_LENGTH before
+        // allocating, the way core's own string functions do, so oversized
+        // results raise SQLITE_TOOBIG instead.
+        assertThatThrownBy(() -> stat.executeQuery("select replicate('0123456789', 582293937)"))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("too big");
     }
 
     private void assertReturnsRow(String sql) throws Exception {

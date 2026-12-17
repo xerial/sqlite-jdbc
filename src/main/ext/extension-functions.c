@@ -733,9 +733,24 @@ static void replicateFunc(sqlite3_context *context, int argc, sqlite3_value **ar
   }else{
 
     nLen  = sqlite3_value_bytes(argv[0]);
+
+    /* The result length can easily exceed the 32-bit range that
+    ** sqlite3_malloc() takes, which would truncate the allocation size to a
+    ** smaller value while the copy loop below still writes the full 64-bit
+    ** length. Check the length against the connection's SQLITE_LIMIT_LENGTH
+    ** before allocating, the way core's own string functions do, and keep
+    ** the allocations themselves in 64-bit arithmetic. */
+    if( nLen>0 && iCount>0 ){
+      sqlite3 *db = sqlite3_context_db_handle(context);
+      if( iCount>sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1)/nLen ){
+        sqlite3_result_error_toobig(context);
+        return;
+      }
+    }
+
     nTLen = nLen*iCount;
-    z=sqlite3_malloc(nTLen+1);
-    zo=sqlite3_malloc(nLen+1);
+    z=sqlite3_malloc64((sqlite3_uint64)nTLen+1);
+    zo=sqlite3_malloc64((sqlite3_uint64)nLen+1);
     if (!z || !zo){
       sqlite3_result_error_nomem(context);
       if (z) sqlite3_free(z);
