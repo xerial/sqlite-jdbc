@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.sqlite.jdbc3.JDBC3Statement;
 import org.sqlite.jdbc4.JDBC4Statement;
 
@@ -403,6 +404,18 @@ public class StatementTest {
 
         stat1.close();
         stat2.close();
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    public void executeWithLongCommonTableExpression() throws SQLException {
+        StringBuilder value = new StringBuilder();
+        for (int i = 0; i < 40000; i++) {
+            value.append('(');
+        }
+        // the statement starts with a CTE, so it is matched against the generated keys pattern
+        assertThat(stat.execute("with cte as (select '" + value + "' as c) select c from cte"))
+                .isTrue();
     }
 
     @Test

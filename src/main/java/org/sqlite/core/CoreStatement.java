@@ -40,9 +40,13 @@ public abstract class CoreStatement implements Codes {
 
     // pattern for matching insert statements of the general format starting with INSERT or REPLACE.
     // CTEs used prior to the insert or replace keyword are also be permitted.
+    // Repeated CTE groups collapse into one, since the greedy wildcard in a group already spans the
+    // earlier ones, so a single group is matched here: the opening parenthesis is taken in one
+    // forward pass and the closing one by backtracking the greedy wildcard. That keeps matching
+    // linear in the statement length instead of trying every pair of parentheses.
     private static final Pattern INSERT_PATTERN =
             Pattern.compile(
-                    "^\\s*(?:with\\s+.+\\(.+?\\))*\\s*(?:insert|replace)\\s*",
+                    "^\\s*+(?:with\\s.[^(]*+\\(.+\\)\\s*+)?(?:insert|replace)\\s*",
                     Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
     protected CoreStatement(SQLiteConnection c) {
