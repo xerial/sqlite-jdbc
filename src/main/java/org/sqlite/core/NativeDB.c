@@ -98,13 +98,23 @@ static void throwex_errorcode(JNIEnv *env, jobject this, int errorCode)
 
 static void throwex_msg(JNIEnv *env, const char *str)
 {
-    (*env)->CallStaticVoidMethod(env, dbclass, mth_throwexmsg,
-                                (*env)->NewStringUTF(env, str));
+    jstring msg = (*env)->NewStringUTF(env, str);
+    if (!(*env)->ExceptionCheck(env)) {
+        (*env)->CallStaticVoidMethod(env, dbclass, mth_throwexmsg, msg);
+    }
+}
+
+static void throwex_allocation_failure(JNIEnv *env, const char *str)
+{
+    // A failed JNI allocation may already have thrown an OutOfMemoryError.
+    // Clear it before translating the allocation failure to SQLException.
+    (*env)->ExceptionClear(env);
+    throwex_msg(env, str);
 }
 
 static void throwex_outofmemory(JNIEnv *env)
 {
-    throwex_msg(env, "Out of memory");
+    throwex_allocation_failure(env, "Out of memory");
 }
 
 static void throwex_stmt_finalized(JNIEnv *env)
@@ -1934,14 +1944,14 @@ JNIEXPORT jbyteArray JNICALL Java_org_sqlite_core_NativeDB_serialize(JNIEnv *env
       }
       else
       {
-         throwex_msg(env, "Failed to get byte[] address");
+         throwex_allocation_failure(env, "Failed to get byte[] address");
          (*env)->DeleteLocalRef(env, jbuff);
 	 jbuff = NULL;
       }
    }
    else
    {
-      throwex_msg(env, "Failed to allocate java byte[]");
+      throwex_allocation_failure(env, "Failed to allocate java byte[]");
    }
 
 
@@ -1972,7 +1982,7 @@ JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB_deserialize(JNIEnv *env, jo
    void *buff = (*env)->GetPrimitiveArrayCritical(env, jbuff, NULL);
    if (buff==NULL) 
    {
-      throwex_msg(env, "Failed to get byte[] address");
+      throwex_allocation_failure(env, "Failed to get byte[] address");
       sqlite3_free(sqlite_buff);
       return;
    }
