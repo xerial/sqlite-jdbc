@@ -199,6 +199,22 @@ public class RSMetaDataTest {
     }
 
     @Test
+    public void precisionAndScaleWithUnparseableDeclaredDimension() throws SQLException {
+        stat.executeUpdate(
+                "create table dimensions (wrapped varchar(4294967295),"
+                        + " named \"geometry(point)\","
+                        + " empty \"varchar()\","
+                        + " scaled \"decimal(10,point)\")");
+        ResultSetMetaData meta = stat.executeQuery("select * from dimensions").getMetaData();
+
+        assertThat(meta.getPrecision(1)).isEqualTo(0);
+        assertThat(meta.getPrecision(2)).isEqualTo(0);
+        assertThat(meta.getPrecision(3)).isEqualTo(0);
+        assertThat(meta.getPrecision(4)).isEqualTo(10);
+        assertThat(meta.getScale(4)).isEqualTo(0);
+    }
+
+    @Test
     public void datetimeColumnTypeIsTimestamp() throws SQLException {
         stat.executeUpdate(
                 "CREATE TABLE mytable ("

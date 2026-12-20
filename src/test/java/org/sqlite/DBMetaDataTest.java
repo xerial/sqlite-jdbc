@@ -639,6 +639,27 @@ public class DBMetaDataTest {
     }
 
     @Test
+    public void getColumnsWithOutOfRangeDeclaredDimension() throws SQLException {
+        stat.executeUpdate(
+                "create table dimensions (wrapped varchar(4294967295),"
+                        + " truncated varchar(3000000000),"
+                        + " summed decimal(2147483647,2147483647))");
+
+        ResultSet rs = meta.getColumns(null, null, "dimensions", "%");
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString("COLUMN_NAME")).isEqualTo("wrapped");
+        assertThat(rs.getInt("COLUMN_SIZE")).isEqualTo(2000000000);
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString("COLUMN_NAME")).isEqualTo("truncated");
+        assertThat(rs.getInt("COLUMN_SIZE")).isEqualTo(2000000000);
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getString("COLUMN_NAME")).isEqualTo("summed");
+        assertThat(rs.getInt("COLUMN_SIZE")).isEqualTo(2000000000);
+        assertThat(rs.getInt("DECIMAL_DIGITS")).isEqualTo(10);
+        assertThat(rs.next()).isFalse();
+    }
+
+    @Test
     public void getColumnsIncludingGenerated() throws SQLException {
         stat.executeUpdate("create table gh_724 (i integer,j integer generated always as (i))");
 
