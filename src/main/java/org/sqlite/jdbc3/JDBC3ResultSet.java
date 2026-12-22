@@ -155,7 +155,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getBigDecimal(int) */
     public BigDecimal getBigDecimal(int col) throws SQLException {
-        switch (safeGetColumnType(checkCol(col))) {
+        switch (safeGetColumnType(markCol(col))) {
             case SQLITE_NULL:
                 return null;
             case SQLITE_INTEGER:

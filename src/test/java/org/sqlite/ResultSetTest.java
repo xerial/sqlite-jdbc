@@ -287,6 +287,26 @@ class ResultSetTest {
     }
 
     @Test
+    void testGetBigDecimalNullThenWasNull() throws SQLException {
+        ResultSet rs = stat.executeQuery("select null");
+
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getBigDecimal(1)).isNull();
+        assertThat(rs.wasNull()).isTrue();
+    }
+
+    @Test
+    void testGetBigDecimalNullAfterOtherColumnThenWasNull() throws SQLException {
+        ResultSet rs = stat.executeQuery("select 1.5, null");
+
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getBigDecimal(1)).isEqualTo(new BigDecimal("1.5"));
+        assertThat(rs.wasNull()).isFalse();
+        assertThat(rs.getBigDecimal(2)).isNull();
+        assertThat(rs.wasNull()).isTrue();
+    }
+
+    @Test
     void getObjectWithRequestedType() throws SQLException {
         stat.executeUpdate("create table getobject(c1)");
         stat.executeUpdate("insert into getobject values (1)");
