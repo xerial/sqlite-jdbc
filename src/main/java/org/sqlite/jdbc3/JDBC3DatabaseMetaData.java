@@ -18,6 +18,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1228,7 +1229,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
             sql.append("select ")
                     .append(pkName)
                     .append(" as pk, '")
-                    .append(escape(unquoteIdentifier(columns[i])))
+                    .append(escape(columns[i]))
                     .append("' as cn, ")
                     .append(i + 1)
                     .append(" as ks");
@@ -1959,20 +1960,17 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
 
     // inner classes
 
-    // Anchored with \A so find() does not retry the leading .* from every offset. The constraint
-    // name may not span another CONSTRAINT, which the greedy .* rules out anyway. Both keep the
-    // same matches while avoiding cubic backtracking on long DDL.
+    // Anchored with \A so find() does not retry the leading .* from every offset. The name must be
+    // one identifier, so that the name of an earlier constraint is not taken. No name can start
+    // inside another one and a [ inside [name] is not matched, which avoids quadratic scans.
 
-    /** Pattern used to extract column order for an unnamed primary key. */
-    protected static final Pattern PK_UNNAMED_PATTERN =
-            Pattern.compile(
-                    "\\A.*PRIMARY\\s+KEY\\s*\\((.*?)\\).*",
-                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-
-    /** Pattern used to extract a named primary key. */
+    /** Pattern used to extract the name of a named primary key. */
     protected static final Pattern PK_NAMED_PATTERN =
             Pattern.compile(
-                    "\\A.*CONSTRAINT\\s*((?:(?!CONSTRAINT).)*?)\\s*PRIMARY\\s+KEY\\s*\\((.*?)\\).*",
+                    "\\A.*CONSTRAINT(?![\\w$[^\\x00-\\x7f]])\\s*+("
+                            + "(?:\"[^\"]*+\")++|(?:`[^`]*+`)++|(?:'[^']*+')++|\\[[^\\[\\]]*+]"
+                            + "|[\\w$[^\\x00-\\x7f]]++"
+                            + ")\\s*+PRIMARY\\s+KEY\\s*\\(",
                     Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /** Parses the sqlite_schema table for a table's primary key */
@@ -2015,35 +2013,29 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
 
                 if (!rs.next()) throw new SQLException("Table not found: '" + table + "'");
 
-                // both patterns need a ')' after PRIMARY KEY, so nothing past the last one can
-                // be part of a match
+                // the key's column list ends with a ')', so nothing past the last one can be part
+                // of the key
                 String sql = rs.getString(1);
                 sql = sql.substring(0, sql.lastIndexOf(')') + 1);
 
                 Matcher matcher = PK_NAMED_PATTERN.matcher(sql);
                 if (matcher.find()) {
                     pkName = unquoteIdentifier(escape(matcher.group(1)));
-                    pkColumns = matcher.group(2).split(",");
-                } else {
-                    matcher = PK_UNNAMED_PATTERN.matcher(sql);
-                    if (matcher.find()) {
-                        pkColumns = matcher.group(1).split(",");
+                }
+            }
+
+            try (Statement stat = conn.createStatement();
+                    ResultSet rs =
+                            stat.executeQuery("pragma main.table_info('" + escape(table) + "');")) {
+                // pk is the 1-based position in the primary key, or 0 for other columns
+                Map<Integer, String> columns = new TreeMap<>();
+                while (rs.next()) {
+                    if (rs.getInt("pk") > 0) {
+                        columns.put(rs.getInt("pk"), rs.getString("name"));
                     }
                 }
-
-                if (pkColumns == null) {
-                    try (ResultSet rs2 =
-                            stat.executeQuery("pragma table_info('" + escape(table) + "');")) {
-                        while (rs2.next()) {
-                            if (rs2.getBoolean(6)) pkColumns = new String[] {rs2.getString(2)};
-                        }
-                    }
-                }
-
-                if (pkColumns != null) {
-                    for (int i = 0; i < pkColumns.length; i++) {
-                        pkColumns[i] = unquoteIdentifier(pkColumns[i]);
-                    }
+                if (!columns.isEmpty()) {
+                    pkColumns = columns.values().toArray(new String[0]);
                 }
             }
         }
