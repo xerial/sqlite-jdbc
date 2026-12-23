@@ -1610,6 +1610,65 @@ public class DBMetaDataTest {
     }
 
     @Test
+    public void getPrimaryKeysWithSortOrderOrCollation() throws Exception {
+        stat.executeUpdate("create table pkdesc (a, b, primary key (b desc, a collate nocase));");
+        assertPrimaryKey(meta, "pkdesc", null, "b", "a");
+    }
+
+    @Test
+    public void getPrimaryKeysWithSpecialColumnNames() throws Exception {
+        stat.executeUpdate(
+                "create table pkspecial (\"a,b\", \"c)\", d, primary key (\"c)\", d, \"a,b\"));");
+        assertPrimaryKey(meta, "pkspecial", null, "c)", "d", "a,b");
+    }
+
+    @Test
+    public void unnamedPrimaryKeyAfterNamedConstraint() throws Exception {
+        stat.executeUpdate("create table parent (id integer primary key);");
+        stat.executeUpdate(
+                "create table pkcheck (a, b, constraint positive check (a > 0), primary key (a, b));");
+        stat.executeUpdate(
+                "create table pkfk (a constraint nn not null, pid, constraint fk foreign key (pid) references parent (id), primary key (a));");
+
+        assertPrimaryKey(meta, "pkcheck", null, "a", "b");
+        assertPrimaryKey(meta, "pkfk", null, "a");
+    }
+
+    @Test
+    public void foreignKeysToUnnamedPrimaryKeyAfterNamedConstraint() throws Exception {
+        stat.executeUpdate(
+                "create table parent (a, constraint positive check (a > 0), primary key (a));");
+        stat.executeUpdate(
+                "create table child (a, constraint fk foreign key (a) references parent (a));");
+
+        try (ResultSet rs = meta.getImportedKeys(null, null, "child")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString("PK_NAME")).isEmpty();
+        }
+        try (ResultSet rs = meta.getExportedKeys(null, null, "parent")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString("PK_NAME")).isEmpty();
+        }
+    }
+
+    @Test
+    public void primaryKeyNameStartingWithConstraint() throws Exception {
+        stat.executeUpdate("create table t (a, constraint constraint_pk primary key (a));");
+        assertPrimaryKey(meta, "t", "constraint_pk", "a");
+    }
+
+    @Test
+    public void quotedPrimaryKeyNames() throws Exception {
+        stat.executeUpdate("create table q1 (a, constraint \"my, pk\" primary key (a));");
+        stat.executeUpdate("create table q2 (a, constraint [my (pk)] primary key (a));");
+        stat.executeUpdate("create table q3 (a, constraint `my pk`primary key (a));");
+
+        assertPrimaryKey(meta, "q1", "my, pk", "a");
+        assertPrimaryKey(meta, "q2", "my (pk)", "a");
+        assertPrimaryKey(meta, "q3", "my pk", "a");
+    }
+
+    @Test
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     public void getPrimaryKeysWithManyCheckConstraints() throws Exception {
         StringBuilder sql = new StringBuilder("create table manychecks (a integer primary key, b");
@@ -1619,6 +1678,22 @@ public class DBMetaDataTest {
         stat.executeUpdate(sql.append(");").toString());
 
         assertPrimaryKey(meta, "manychecks", null, "a");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    public void getPrimaryKeysWithRepeatedConstraintKeyword() throws Exception {
+        for (String unit : new String[] {"constraint.", "constraint [", "\u0301"}) {
+            StringBuilder sql =
+                    new StringBuilder("create table repeated (a primary key, b default '");
+            for (int i = 0; i < 400000 / unit.length(); i++) {
+                sql.append(unit);
+            }
+            stat.executeUpdate(sql.append("');").toString());
+
+            assertPrimaryKey(meta, "repeated", null, "a");
+            stat.executeUpdate("drop table repeated;");
+        }
     }
 
     private void assertPrimaryKey(
