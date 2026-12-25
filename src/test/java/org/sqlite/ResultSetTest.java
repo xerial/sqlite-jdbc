@@ -291,6 +291,7 @@ class ResultSetTest {
         stat.executeUpdate("create table getobject(c1)");
         stat.executeUpdate("insert into getobject values (1)");
         stat.executeUpdate("insert into getobject values ('abc')");
+        stat.executeUpdate("insert into getobject values (NULL)");
 
         ResultSet rs = stat.executeQuery("select * from getobject");
 
@@ -326,6 +327,20 @@ class ResultSetTest {
         assertThatExceptionOfType(SQLException.class)
                 .isThrownBy(() -> rs.getObject(1, Integer.class))
                 .withMessageContaining("Bad value for type Integer");
+
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getObject(1, String.class)).isNull();
+        assertThat(rs.getObject(1, Boolean.class)).isNull();
+        assertThat(rs.getObject(1, BigDecimal.class)).isNull();
+        assertThat(rs.getObject(1, byte[].class)).isNull();
+        assertThat(rs.getObject(1, Double.class)).isNull();
+        assertThat(rs.getObject(1, Long.class)).isNull();
+        assertThat(rs.getObject(1, Float.class)).isNull();
+        assertThat(rs.getObject(1, Integer.class)).isNull();
+        assertThat(rs.getObject(1, Date.class)).isNull();
+        assertThat(rs.getObject(1, Time.class)).isNull();
+        assertThat(rs.getObject(1, Timestamp.class)).isNull();
+        assertThat(rs.wasNull()).isTrue();
 
         assertThat(rs.next()).isFalse();
     }

@@ -315,6 +315,7 @@ public class JDBC4ResultSet extends JDBC3ResultSet implements ResultSet, ResultS
 
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
         if (type == null) throw new SQLException("requested type cannot be null");
+        if (safeGetColumnType(markCol(columnIndex)) == SQLITE_NULL) return null;
         if (type == String.class) return type.cast(getString(columnIndex));
         if (type == Boolean.class) return type.cast(getBoolean(columnIndex));
         if (type == BigDecimal.class) return type.cast(getBigDecimal(columnIndex));
