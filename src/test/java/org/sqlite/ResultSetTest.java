@@ -2,6 +2,7 @@ package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -17,9 +18,12 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sqlite.core.CoreResultSet;
 
 class ResultSetTest {
@@ -356,6 +360,42 @@ class ResultSetTest {
         assertThat(rs.getObject(1, LocalDate.class)).isNull();
         assertThat(rs.getObject(1, LocalTime.class)).isNull();
         assertThat(rs.getObject(1, LocalDateTime.class)).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = {LocalDate.class, LocalTime.class, LocalDateTime.class})
+    void getObjectWithInvalidDateTime(Class<?> type) throws SQLException {
+        try (ResultSet rs = stat.executeQuery("select 'N/A' as d")) {
+            assertThat(rs.next()).isTrue();
+            SQLException error =
+                    catchThrowableOfType(SQLException.class, () -> rs.getObject(1, type));
+            assertThat(error.getSuppressed())
+                    .singleElement()
+                    .isInstanceOf(DateTimeParseException.class);
+            assertThatExceptionOfType(SQLException.class).isThrownBy(() -> rs.getObject("d", type));
+        }
+    }
+
+    @Test
+    void getObjectWithDateOnly() throws SQLException {
+        try (ResultSet rs = stat.executeQuery("select '2021-11-09' as d")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getObject(1, LocalDate.class)).isEqualTo(LocalDate.of(2021, 11, 9));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> rs.getObject("d", LocalTime.class));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> rs.getObject("d", LocalDateTime.class));
+        }
+    }
+
+    @Test
+    void getObjectWithEmptyDateTime() throws SQLException {
+        try (ResultSet rs = stat.executeQuery("select ''")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getObject(1, LocalDate.class)).isNull();
+            assertThat(rs.getObject(1, LocalTime.class)).isNull();
+            assertThat(rs.getObject(1, LocalDateTime.class)).isNull();
+        }
     }
 
     @Test

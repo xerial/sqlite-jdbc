@@ -26,6 +26,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 import org.sqlite.core.CoreStatement;
 import org.sqlite.jdbc3.JDBC3ResultSet;
@@ -334,7 +335,12 @@ public class JDBC4ResultSet extends JDBC3ResultSet implements ResultSet, ResultS
             } catch (SQLException sqlException) {
                 // If the FastDateParser failed, try parse it with LocalDate.
                 // It's a workaround for a value like '2022-12-1' (i.e no time presents).
-                return type.cast(LocalDate.parse(getString(columnIndex)));
+                try {
+                    return type.cast(LocalDate.parse(getString(columnIndex)));
+                } catch (DateTimeParseException parseException) {
+                    sqlException.addSuppressed(parseException);
+                    throw sqlException;
+                }
             }
         }
         if (type == LocalTime.class) {
@@ -348,7 +354,12 @@ public class JDBC4ResultSet extends JDBC3ResultSet implements ResultSet, ResultS
             } catch (SQLException sqlException) {
                 // If the FastDateParser failed, try parse it with LocalTime.
                 // It's a workaround for a value like '11:22:22' (i.e no date presents).
-                return type.cast(LocalTime.parse(getString(columnIndex)));
+                try {
+                    return type.cast(LocalTime.parse(getString(columnIndex)));
+                } catch (DateTimeParseException parseException) {
+                    sqlException.addSuppressed(parseException);
+                    throw sqlException;
+                }
             }
         }
         if (type == LocalDateTime.class) {
@@ -366,9 +377,14 @@ public class JDBC4ResultSet extends JDBC3ResultSet implements ResultSet, ResultS
                                     timestamp.getSeconds(),
                                     timestamp.getNanos()));
                 else return null;
-            } catch (SQLException e) {
+            } catch (SQLException sqlException) {
                 // If the FastDateParser failed, try parse it with LocalDateTime.
-                return type.cast(LocalDateTime.parse(getString(columnIndex)));
+                try {
+                    return type.cast(LocalDateTime.parse(getString(columnIndex)));
+                } catch (DateTimeParseException parseException) {
+                    sqlException.addSuppressed(parseException);
+                    throw sqlException;
+                }
             }
         }
 
