@@ -605,6 +605,30 @@ public class DBMetaDataTest {
         assertThat(rs.next()).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "blob",
+                "blob (16)",
+                "binary(16)",
+                "date",
+                "datetime",
+                "timestamp",
+                "timestamp(3)",
+                "timestamp (3)"
+            })
+    public void getColumnsMatchesBinaryAndTemporalResultTypes(String type) throws SQLException {
+        stat.executeUpdate("create table files (value " + type + ")");
+
+        try (ResultSet columns = meta.getColumns(null, null, "files", "value");
+                ResultSet rows = stat.executeQuery("select value from files")) {
+            ResultSetMetaData result = rows.getMetaData();
+            assertThat(columns.next()).isTrue();
+            assertThat(columns.getString("TYPE_NAME")).isEqualTo(result.getColumnTypeName(1));
+            assertThat(columns.getInt("DATA_TYPE")).isEqualTo(result.getColumnType(1));
+        }
+    }
+
     @Test
     public void getColumnsPrecisionScale() throws SQLException {
         stat.executeUpdate("create table gh_1215 (n numeric ( 10 , 5 ), d decimal ( 10 ))");

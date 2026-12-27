@@ -761,7 +761,12 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
             Matcher matcher = COLUMN_TYPENAME.matcher(declType);
 
             matcher.find();
-            return matcher.group(1).toUpperCase(Locale.ENGLISH);
+            String typeName = matcher.group(1);
+            if (typeName.length() < declType.length()) {
+                // Allow spaces between the type name and its size.
+                typeName = typeName.trim();
+            }
+            return typeName.toUpperCase(Locale.ENGLISH);
         }
 
         switch (safeGetColumnType(checkCol(col))) {

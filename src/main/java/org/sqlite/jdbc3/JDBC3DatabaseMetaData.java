@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
@@ -984,7 +985,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
 
                     for (int i = 0; rscol.next(); i++) {
                         String colName = rscol.getString(2);
-                        String colType = rscol.getString(3);
+                        String rawType = rscol.getString(3);
                         String colNotNull = rscol.getString(4);
                         String colDefault = rscol.getString(5);
                         boolean isPk = "1".equals(rscol.getString(6));
@@ -1009,50 +1010,63 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                          * ref https://www.sqlite.org/datatype3.html - 2.1 Determination Of Column Affinity
                          * plus some degree of artistic-license applied
                          */
-                        colType = colType == null ? "TEXT" : colType.toUpperCase();
+                        rawType = rawType == null ? "TEXT" : rawType.toUpperCase(Locale.ENGLISH);
+                        int iStartOfDimension = rawType.indexOf('(');
+                        String colType =
+                                iStartOfDimension > 0
+                                        ? rawType.substring(0, iStartOfDimension).trim()
+                                        : rawType;
 
                         int colAutoIncrement = 0;
                         if (isPk && isAutoIncrement) {
                             colAutoIncrement = 1;
                         }
                         int colJavaType;
-                        // rule #1 + boolean
-                        if (TYPE_INTEGER.matcher(colType).find()) {
+                        // Match JDBC3ResultSet before falling back to SQLite affinity.
+                        if ("BLOB".equals(colType)) {
+                            colJavaType = Types.BLOB;
+                            iDecimalDigits = 0;
+                        } else if ("BINARY".equals(colType)) {
+                            colJavaType = Types.BINARY;
+                        } else if ("DATE".equals(colType)) {
+                            colJavaType = Types.DATE;
+                        } else if ("DATETIME".equals(colType) || "TIMESTAMP".equals(colType)) {
+                            colJavaType = Types.TIMESTAMP;
+                        } else if (TYPE_INTEGER.matcher(rawType).find()) {
                             colJavaType = Types.INTEGER;
                             // there are no decimal digits
                             iDecimalDigits = 0;
-                        } else if (TYPE_VARCHAR.matcher(colType).find()) {
+                        } else if (TYPE_VARCHAR.matcher(rawType).find()) {
                             colJavaType = Types.VARCHAR;
                             // there are no decimal digits
                             iDecimalDigits = 0;
-                        } else if (TYPE_FLOAT.matcher(colType).find()) {
+                        } else if (TYPE_FLOAT.matcher(rawType).find()) {
                             colJavaType = Types.FLOAT;
                         } else {
                             // catch-all
                             colJavaType = Types.VARCHAR;
                         }
                         // try to find an (optional) length/dimension of the column
-                        int iStartOfDimension = colType.indexOf('(');
                         if (iStartOfDimension > 0) {
                             // find end of dimension
-                            int iEndOfDimension = colType.indexOf(')', iStartOfDimension);
+                            int iEndOfDimension = rawType.indexOf(')', iStartOfDimension);
                             if (iEndOfDimension > 0) {
                                 String sInteger, sDecimal;
                                 // check for two values (integer part, fraction) divided by
                                 // comma
-                                int iDimensionSeparator = colType.indexOf(',', iStartOfDimension);
+                                int iDimensionSeparator = rawType.indexOf(',', iStartOfDimension);
                                 if (iDimensionSeparator > 0) {
                                     sInteger =
-                                            colType.substring(
+                                            rawType.substring(
                                                     iStartOfDimension + 1, iDimensionSeparator);
                                     sDecimal =
-                                            colType.substring(
+                                            rawType.substring(
                                                     iDimensionSeparator + 1, iEndOfDimension);
                                 }
                                 // only a single dimension
                                 else {
                                     sInteger =
-                                            colType.substring(
+                                            rawType.substring(
                                                     iStartOfDimension + 1, iEndOfDimension);
                                     sDecimal = null;
                                 }
@@ -1075,8 +1089,6 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                                     // just ignore invalid dimension formats here
                                 }
                             }
-                            // "TYPE_NAME" (colType) is without the length/ dimension
-                            colType = colType.substring(0, iStartOfDimension).trim();
                         }
 
                         int colGenerated = 0;
