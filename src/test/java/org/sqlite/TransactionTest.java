@@ -12,6 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.sqlite.SQLiteConfig.TransactionMode;
 
 /**
@@ -381,5 +383,75 @@ public class TransactionTest {
         assertThat(rs.getInt(1)).isEqualTo(2);
         rs.close();
         con.close();
+    }
+
+    private int count() throws SQLException {
+        try (ResultSet rs = stat1.executeQuery("select count(*) from test")) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"IMMEDIATE", "EXCLUSIVE"})
+    public void commitAndRollbackStartATransactionWhenTheDatabaseIsLocked(TransactionMode mode)
+            throws SQLException {
+        stat1.execute("create table test (c1);");
+        SQLiteConnection conn = (SQLiteConnection) conn1;
+        conn.setBusyTimeout(0);
+        conn1.setAutoCommit(false);
+        conn.setTransactionMode(mode);
+
+        // the transactions that follow commit() and rollback() can't take the write lock
+        conn2.setAutoCommit(false);
+        stat2.execute("insert into test values (2);");
+        conn1.commit();
+        conn1.rollback();
+        conn2.rollback();
+
+        stat1.execute("insert into test values (1);");
+        conn1.rollback();
+        assertThat(count()).isEqualTo(0);
+
+        stat1.execute("insert into test values (1);");
+        conn1.commit();
+        assertThat(count()).isEqualTo(1);
+    }
+
+    @Test
+    public void commitAndRollbackStartATransactionWhenSQLiteEndedThePreviousOne()
+            throws SQLException {
+        stat1.execute("create table test (c1 unique);");
+        conn1.setAutoCommit(false);
+        stat1.execute("insert into test values (1);");
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> stat1.execute("insert or rollback into test values (1);"));
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> conn1.rollback())
+                .withMessageContaining("no transaction is active");
+
+        stat1.execute("insert into test values (1);");
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> stat1.execute("insert or rollback into test values (1);"));
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> conn1.commit())
+                .withMessageContaining("no transaction is active");
+
+        stat1.execute("insert into test values (2);");
+        conn1.rollback();
+        assertThat(count()).isEqualTo(0);
+    }
+
+    @Test
+    public void failedCommitKeepsTheTransactionOpen() throws SQLException {
+        stat1.execute("pragma foreign_keys = on;");
+        stat1.execute("create table parent (id integer primary key);");
+        stat1.execute("create table test (p references parent deferrable initially deferred);");
+        conn1.setAutoCommit(false);
+        stat1.execute("insert into test values (1);");
+        assertThatExceptionOfType(SQLException.class).isThrownBy(() -> conn1.commit());
+
+        conn1.rollback();
+        assertThat(count()).isEqualTo(0);
     }
 }
