@@ -500,9 +500,12 @@ public class SQLiteDataSource implements DataSource {
 
     /** @see javax.sql.DataSource#getConnection(java.lang.String, java.lang.String) */
     public SQLiteConnection getConnection(String username, String password) throws SQLException {
-        Properties p = config.toProperties();
+        // The credentials belong to this call only, so they are added to a copy and never to the
+        // configuration this data source keeps for its other connections.
+        Properties p = new Properties();
+        p.putAll(config.toProperties());
         if (username != null) p.put("user", username);
-        if (password != null) p.put("pass", password);
+        if (password != null) p.put(Pragma.PASSWORD.pragmaName, password);
         return JDBC.createConnection(url, p);
     }
 
