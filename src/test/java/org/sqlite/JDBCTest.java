@@ -42,6 +42,26 @@ public class JDBCTest {
     }
 
     @Test
+    public void invalidPragmaValueInUrlThrowsSQLException() {
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(
+                        () -> DriverManager.getConnection("jdbc:sqlite::memory:?busy_timeout=5s"))
+                .withMessageContaining("busy_timeout")
+                .withMessageContaining("5s");
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(
+                        () ->
+                                DriverManager.getConnection(
+                                        "jdbc:sqlite::memory:?transaction_mode=abc"))
+                .withMessageContaining("transaction_mode")
+                .withMessageContaining("abc");
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> DriverManager.getConnection("jdbc:sqlite::memory:?open_mode=abc"))
+                .withMessageContaining("open_mode")
+                .withMessageContaining("abc");
+    }
+
+    @Test
     public void majorVersion() throws Exception {
         int major = DriverManager.getDriver("jdbc:sqlite:").getMajorVersion();
         int minor = DriverManager.getDriver("jdbc:sqlite:").getMinorVersion();

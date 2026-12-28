@@ -223,7 +223,12 @@ public abstract class SQLiteConnection implements Connection {
 
         // Extract pragma as properties
         String fileName = extractPragmasFromFilename(url, origFileName, newProps);
-        SQLiteConfig config = new SQLiteConfig(newProps);
+        SQLiteConfig config;
+        try {
+            config = new SQLiteConfig(newProps);
+        } catch (IllegalArgumentException e) {
+            throw new SQLException(e.getMessage(), e);
+        }
 
         // check the path to the file exists
         if (!fileName.isEmpty()
