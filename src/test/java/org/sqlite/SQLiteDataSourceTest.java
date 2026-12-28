@@ -125,4 +125,25 @@ public class SQLiteDataSourceTest {
                                 .isGetGeneratedKeys())
                 .isTrue();
     }
+
+    @Test
+    public void passwordIsSuppliedToTheConnectionAsTheKeyPragma() throws SQLException {
+        final SQLiteDataSource ds = new SQLiteDataSource();
+
+        try (SQLiteConnection conn = ds.getConnection("", "s3cret")) {
+            assertThat(
+                            conn.getDatabase()
+                                    .getConfig()
+                                    .toProperties()
+                                    .getProperty(SQLiteConfig.Pragma.PASSWORD.pragmaName))
+                    .isEqualTo("s3cret");
+        }
+
+        // the key belongs to that one call, not to every later connection of this data source
+        assertThat(
+                        ds.getConfig()
+                                .toProperties()
+                                .getProperty(SQLiteConfig.Pragma.PASSWORD.pragmaName))
+                .isNull();
+    }
 }
