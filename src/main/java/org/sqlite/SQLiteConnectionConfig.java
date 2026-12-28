@@ -6,6 +6,7 @@ import java.sql.Connection;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.Function;
 import org.sqlite.date.FastDateFormat;
 
 /** Connection local configurations */
@@ -23,26 +24,43 @@ public class SQLiteConnectionConfig implements Cloneable {
 
     public static SQLiteConnectionConfig fromPragmaTable(Properties pragmaTable) {
         return new SQLiteConnectionConfig(
-                SQLiteConfig.DateClass.getDateClass(
+                parsePragma(
+                        SQLiteConfig.Pragma.DATE_CLASS,
                         pragmaTable.getProperty(
                                 SQLiteConfig.Pragma.DATE_CLASS.pragmaName,
-                                SQLiteConfig.DateClass.INTEGER.name())),
-                SQLiteConfig.DatePrecision.getPrecision(
+                                SQLiteConfig.DateClass.INTEGER.name()),
+                        SQLiteConfig.DateClass::getDateClass),
+                parsePragma(
+                        SQLiteConfig.Pragma.DATE_PRECISION,
                         pragmaTable.getProperty(
                                 SQLiteConfig.Pragma.DATE_PRECISION.pragmaName,
-                                SQLiteConfig.DatePrecision.MILLISECONDS.name())),
+                                SQLiteConfig.DatePrecision.MILLISECONDS.name()),
+                        SQLiteConfig.DatePrecision::getPrecision),
                 pragmaTable.getProperty(
                         SQLiteConfig.Pragma.DATE_STRING_FORMAT.pragmaName,
                         DEFAULT_DATE_STRING_FORMAT),
                 Connection.TRANSACTION_SERIALIZABLE,
-                SQLiteConfig.TransactionMode.getMode(
+                parsePragma(
+                        SQLiteConfig.Pragma.TRANSACTION_MODE,
                         pragmaTable.getProperty(
                                 SQLiteConfig.Pragma.TRANSACTION_MODE.pragmaName,
-                                SQLiteConfig.TransactionMode.DEFERRED.name())),
+                                SQLiteConfig.TransactionMode.DEFERRED.name()),
+                        SQLiteConfig.TransactionMode::getMode),
                 true,
                 Boolean.parseBoolean(
                         pragmaTable.getProperty(
                                 SQLiteConfig.Pragma.JDBC_GET_GENERATED_KEYS.pragmaName, "true")));
+    }
+
+    private static <T> T parsePragma(
+            SQLiteConfig.Pragma pragma, String value, Function<String, T> parser) {
+        try {
+            return parser.apply(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    String.format("Invalid value '%s' for pragma '%s'", value, pragma.pragmaName),
+                    e);
+        }
     }
 
     public SQLiteConnectionConfig(

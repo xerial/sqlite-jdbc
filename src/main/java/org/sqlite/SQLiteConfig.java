@@ -74,7 +74,7 @@ public class SQLiteConfig {
 
         String openMode = pragmaTable.getProperty(Pragma.OPEN_MODE.pragmaName);
         if (openMode != null) {
-            openModeFlag = Integer.parseInt(openMode);
+            openModeFlag = parseIntPragma(Pragma.OPEN_MODE, openMode);
         } else {
             // set the default open mode of SQLite3
             setOpenMode(SQLiteOpenMode.READWRITE);
@@ -88,11 +88,25 @@ public class SQLiteConfig {
         setOpenMode(SQLiteOpenMode.OPEN_URI);
 
         setBusyTimeout(
-                Integer.parseInt(pragmaTable.getProperty(Pragma.BUSY_TIMEOUT.pragmaName, "3000")));
+                parseIntPragma(
+                        Pragma.BUSY_TIMEOUT,
+                        pragmaTable.getProperty(Pragma.BUSY_TIMEOUT.pragmaName, "3000")));
         this.defaultConnectionConfig = SQLiteConnectionConfig.fromPragmaTable(pragmaTable);
         this.explicitReadOnly =
                 Boolean.parseBoolean(
                         pragmaTable.getProperty(Pragma.JDBC_EXPLICIT_READONLY.pragmaName, "false"));
+    }
+
+    private static int parseIntPragma(Pragma pragma, String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "Invalid value '%s' for pragma '%s': expected an integer",
+                            value, pragma.pragmaName),
+                    e);
+        }
     }
 
     public SQLiteConnectionConfig newConnectionConfig() {
