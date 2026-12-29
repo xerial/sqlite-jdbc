@@ -619,6 +619,12 @@ public class StatementTest {
         assertThat(rs.next()).isTrue();
         assertThat(rs.getInt(1)).isEqualTo(1);
         assertThat(rs.next()).isFalse();
+        assertThat(rs.isAfterLast()).isTrue();
+        assertThat(rs.isFirst()).isFalse();
+        assertThat(rs.getRow()).isZero();
+
+        stat.setMaxRows(0);
+        assertThat(rs.next()).isFalse();
 
         rs.close();
         stat.setMaxRows(2);

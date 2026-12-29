@@ -370,6 +370,9 @@ class ResultSetTest {
             assertThat(rs.next()).isFalse();
             assertThat(rs.isClosed()).isFalse();
             assertThat(rs.isAfterLast()).isTrue();
+            assertThat(rs.isBeforeFirst()).isFalse();
+            assertThat(rs.isFirst()).isFalse();
+            assertThat(rs.getRow()).isZero();
 
             ResultSetMetaData meta = rs.getMetaData();
             assertThat(meta).isNotNull();

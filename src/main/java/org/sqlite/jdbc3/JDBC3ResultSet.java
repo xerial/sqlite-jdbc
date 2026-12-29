@@ -67,6 +67,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
         // check if we are row limited by the statement or the ResultSet
         if (maxRows != 0 && row == maxRows) {
+            pastLastRow = true;
             return false;
         }
 
@@ -133,7 +134,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#isFirst() */
     public boolean isFirst() {
-        return row == 1;
+        return !pastLastRow && row == 1;
     }
 
     /** @see java.sql.ResultSet#isLast() */
@@ -143,7 +144,7 @@ public abstract class JDBC3ResultSet extends CoreResultSet {
 
     /** @see java.sql.ResultSet#getRow() */
     public int getRow() {
-        return row;
+        return pastLastRow ? 0 : row;
     }
 
     /** @see java.sql.ResultSet#wasNull() */
