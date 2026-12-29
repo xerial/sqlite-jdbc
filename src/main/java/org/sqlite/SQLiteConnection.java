@@ -445,10 +445,7 @@ public abstract class SQLiteConnection implements Connection {
     public void commit() throws SQLException {
         checkOpen();
         if (connectionConfig.isAutoCommit()) throw new SQLException("database in auto-commit mode");
-        db.exec("commit;", getAutoCommit());
-        db.exec(this.transactionPrefix(), getAutoCommit());
-        this.firstStatementExecuted = false;
-        this.setCurrentTransactionMode(this.getConnectionConfig().getTransactionMode());
+        endTransaction("commit;");
     }
 
     /** @see java.sql.Connection#rollback() */
@@ -456,10 +453,39 @@ public abstract class SQLiteConnection implements Connection {
     public void rollback() throws SQLException {
         checkOpen();
         if (connectionConfig.isAutoCommit()) throw new SQLException("database in auto-commit mode");
-        db.exec("rollback;", getAutoCommit());
-        db.exec(this.transactionPrefix(), getAutoCommit());
+        endTransaction("rollback;");
+    }
+
+    private void endTransaction(String sql) throws SQLException {
+        try {
+            db.exec(sql, getAutoCommit());
+        } catch (SQLException e) {
+            // SQLite may have ended the transaction already, for example when a write was
+            // interrupted. Without a new one, later statements would be committed one by one.
+            try {
+                beginNextTransaction();
+            } catch (SQLException ignored) {
+                // the transaction is still open
+            }
+            throw e;
+        }
+        beginNextTransaction();
+    }
+
+    /** Starts the transaction that follows a commit or a rollback. */
+    private void beginNextTransaction() throws SQLException {
+        TransactionMode mode = connectionConfig.getTransactionMode();
+        try {
+            db.exec(this.transactionPrefix(), getAutoCommit());
+        } catch (SQLException e) {
+            if (mode == TransactionMode.DEFERRED) throw e;
+            // BEGIN IMMEDIATE and BEGIN EXCLUSIVE fail while another connection holds the lock. The
+            // previous transaction has ended, so start a deferred one, which doesn't need the lock.
+            db.exec("begin;", getAutoCommit());
+            mode = TransactionMode.DEFERRED;
+        }
         this.firstStatementExecuted = false;
-        this.setCurrentTransactionMode(this.getConnectionConfig().getTransactionMode());
+        this.setCurrentTransactionMode(mode);
     }
 
     /**
