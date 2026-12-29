@@ -41,7 +41,11 @@ public class ResourceFinder {
      * @return the URL of the file resource
      */
     public static URL find(Class<?> referenceClass, String resourceFileName) {
-        return find(referenceClass.getClassLoader(), referenceClass.getPackage(), resourceFileName);
+        ClassLoader classLoader = referenceClass.getClassLoader();
+        if (classLoader == null) {
+            return referenceClass.getResource(resourceFileName);
+        }
+        return find(classLoader, referenceClass.getPackage(), resourceFileName);
     }
 
     /**
