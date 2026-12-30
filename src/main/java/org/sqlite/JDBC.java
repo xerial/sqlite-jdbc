@@ -17,6 +17,7 @@
 package org.sqlite;
 
 import java.sql.*;
+import java.util.Locale;
 import java.util.Properties;
 import org.sqlite.jdbc4.JDBC4Connection;
 import org.sqlite.util.Logger;
@@ -66,7 +67,7 @@ public class JDBC implements Driver {
      * @return true if the URL is valid, false otherwise
      */
     public static boolean isValidURL(String url) {
-        return url != null && url.toLowerCase().startsWith(PREFIX);
+        return url != null && url.toLowerCase(Locale.ROOT).startsWith(PREFIX);
     }
 
     /** @see java.sql.Driver#getPropertyInfo(java.lang.String, java.util.Properties) */

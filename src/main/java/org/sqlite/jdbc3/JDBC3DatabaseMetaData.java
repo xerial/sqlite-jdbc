@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
@@ -1009,7 +1010,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                          * ref https://www.sqlite.org/datatype3.html - 2.1 Determination Of Column Affinity
                          * plus some degree of artistic-license applied
                          */
-                        colType = colType == null ? "TEXT" : colType.toUpperCase();
+                        colType = colType == null ? "TEXT" : colType.toUpperCase(Locale.ROOT);
 
                         int colAutoIncrement = 0;
                         if (isPk && isAutoIncrement) {
@@ -1744,7 +1745,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
             sql.append(" AND TABLE_TYPE IN (");
             sql.append(
                     Arrays.stream(types)
-                            .map((t) -> "'" + escape(t.toUpperCase()) + "'")
+                            .map((t) -> "'" + escape(t.toUpperCase(Locale.ROOT)) + "'")
                             .collect(Collectors.joining(",")));
             sql.append(")");
         }
@@ -2084,7 +2085,7 @@ public abstract class JDBC3DatabaseMetaData extends CoreDatabaseMetaData {
                     ResultSet rs =
                             stat.executeQuery(
                                     "pragma foreign_key_list('"
-                                            + escape(this.fkTableName.toLowerCase())
+                                            + escape(this.fkTableName.toLowerCase(Locale.ROOT))
                                             + "')")) {
 
                 int prevFkId = -1;
