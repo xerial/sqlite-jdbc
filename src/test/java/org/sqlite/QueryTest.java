@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.data.Offset.offset;
 
+import java.io.Reader;
 import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -318,6 +319,51 @@ public class QueryTest {
                             .isEqualTo(content.substring(2, content.length() - 1));
                 }
             }
+        }
+    }
+
+    @Test
+    public void clobCharacterStreamRange() throws Exception {
+        try (Connection conn = getConnection();
+                Statement stmt = conn.createStatement();
+                ResultSet rs = stmt.executeQuery("select 'aébcd'")) {
+            assertThat(rs.next()).isTrue();
+            Clob clob = rs.getClob(1);
+            try (Reader reader = clob.getCharacterStream(2, 2)) {
+                assertThat(reader.read()).isEqualTo('é');
+                assertThat(reader.read()).isEqualTo('b');
+                assertThat(reader.read()).isEqualTo(-1);
+            }
+            try (Reader reader = clob.getCharacterStream(5, 1)) {
+                assertThat(reader.read()).isEqualTo('d');
+                assertThat(reader.read()).isEqualTo(-1);
+            }
+            try (Reader reader = clob.getCharacterStream(1, 0)) {
+                assertThat(reader.read()).isEqualTo(-1);
+            }
+        }
+    }
+
+    @Test
+    public void clobCharacterStreamInvalidRange() throws SQLException {
+        try (Connection conn = getConnection();
+                Statement stmt = conn.createStatement();
+                ResultSet rs = stmt.executeQuery("select 'abc'")) {
+            assertThat(rs.next()).isTrue();
+            Clob clob = rs.getClob(1);
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(0, 1));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(4, 0));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(1, -1));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(2, 3));
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(2, Long.MAX_VALUE));
+            clob.free();
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> clob.getCharacterStream(1, 1));
         }
     }
 

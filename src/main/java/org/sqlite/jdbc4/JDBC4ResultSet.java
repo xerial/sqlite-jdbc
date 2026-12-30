@@ -760,8 +760,16 @@ public class JDBC4ResultSet extends JDBC3ResultSet implements ResultSet, ResultS
             return getNCharacterStreamInternal(data);
         }
 
-        public Reader getCharacterStream(long arg0, long arg1) throws SQLException {
-            return getNCharacterStreamInternal(data);
+        public Reader getCharacterStream(long position, long length) throws SQLException {
+            long size = length();
+            if (position < 1 || position > size) {
+                throw new SQLException("Position is outside the CLOB");
+            }
+            int start = (int) position - 1;
+            if (length < 0 || length > size - start) {
+                throw new SQLException("Invalid length for CLOB range");
+            }
+            return new StringReader(data.substring(start, start + (int) length));
         }
 
         public String getSubString(long position, int length) throws SQLException {
