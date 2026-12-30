@@ -29,6 +29,7 @@ import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
@@ -800,7 +801,7 @@ public class SQLiteConfig {
         }
 
         public static Encoding getEncoding(String value) {
-            return valueOf(value.replaceAll("-", "_").toUpperCase());
+            return valueOf(value.replaceAll("-", "_").toUpperCase(Locale.ROOT));
         }
     }
 
@@ -1169,7 +1170,7 @@ public class SQLiteConfig {
         }
 
         public static TransactionMode getMode(String mode) {
-            return TransactionMode.valueOf(mode.toUpperCase());
+            return TransactionMode.valueOf(mode.toUpperCase(Locale.ROOT));
         }
     }
 
@@ -1209,7 +1210,7 @@ public class SQLiteConfig {
         }
 
         public static DatePrecision getPrecision(String precision) {
-            return DatePrecision.valueOf(precision.toUpperCase());
+            return DatePrecision.valueOf(precision.toUpperCase(Locale.ROOT));
         }
     }
 
@@ -1228,7 +1229,7 @@ public class SQLiteConfig {
         }
 
         public static DateClass getDateClass(String dateClass) {
-            return DateClass.valueOf(dateClass.toUpperCase());
+            return DateClass.valueOf(dateClass.toUpperCase(Locale.ROOT));
         }
     }
 

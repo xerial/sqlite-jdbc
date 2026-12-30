@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.Executor;
@@ -531,7 +532,7 @@ public abstract class SQLiteConnection implements Connection {
             }
 
             String[] kvp = parameter.split("=");
-            String key = kvp[0].trim().toLowerCase();
+            String key = kvp[0].trim().toLowerCase(Locale.ROOT);
             if (SQLiteConfig.pragmaSet.contains(key)) {
                 if (kvp.length == 1) {
                     throw new SQLException(
