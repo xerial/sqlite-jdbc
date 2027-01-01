@@ -78,6 +78,9 @@ public abstract class Collation {
         if (conn == null || !(conn instanceof SQLiteConnection)) {
             throw new SQLException("connection must be to an SQLite db");
         }
+        if (conn.isClosed()) {
+            throw new SQLException("connection closed");
+        }
         ((SQLiteConnection) conn).getDatabase().destroy_collation(name);
     }
 

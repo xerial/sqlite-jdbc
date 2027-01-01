@@ -1282,7 +1282,8 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_value_1int(
 JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_value_1type(
         JNIEnv *env, jobject this, jobject func, jint arg)
 {
-    return sqlite3_value_type(tovalue(env, func, arg));
+    sqlite3_value *value = tovalue(env, func, arg);
+    return value ? sqlite3_value_type(value) : 0;
 }
 
 void free_collation_func(void *context) {
@@ -1309,8 +1310,16 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1function_1utf8(
     jint ret = 0;
     char *name_bytes;
     int isAgg = 0, isWindow = 0;
+    struct UDFData *udf;
 
-    struct UDFData *udf = (struct UDFData*) malloc(sizeof(struct UDFData));
+    sqlite3 *db = gethandle(env, nativeDB);
+    if (!db)
+    {
+        throwex_db_closed(env);
+        return 0;
+    }
+
+    udf = (struct UDFData*) malloc(sizeof(struct UDFData));
 
     if (!udf) { throwex_outofmemory(env); return 0; }
 
@@ -1320,11 +1329,11 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1function_1utf8(
     (*env)->GetJavaVM(env, &udf->vm);
 
     utf8JavaByteArrayToUtf8Bytes(env, name, &name_bytes, NULL);
-    if (!name_bytes) { throwex_outofmemory(env); return 0; }
+    if (!name_bytes) { free_udf_func(udf); throwex_outofmemory(env); return 0; }
 
     if (isAgg) {
         ret = sqlite3_create_window_function(
-                gethandle(env, nativeDB),
+                db,
                 name_bytes,            // function name
                 nArgs,                 // number of args
                 SQLITE_UTF16 | flags,  // preferred chars
@@ -1337,7 +1346,7 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1function_1utf8(
         );
     } else {
         ret = sqlite3_create_function_v2(
-                gethandle(env, nativeDB),
+                db,
                 name_bytes,            // function name
                 nArgs,                 // number of args
                 SQLITE_UTF16 | flags,  // preferred chars
@@ -1360,11 +1369,18 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_destroy_1function_1utf8(
     jint ret = 0;
     char* name_bytes;
 
+    sqlite3 *db = gethandle(env, nativeDB);
+    if (!db)
+    {
+        throwex_db_closed(env);
+        return 0;
+    }
+
     utf8JavaByteArrayToUtf8Bytes(env, name, &name_bytes, NULL);
     if (!name_bytes) { throwex_outofmemory(env); return 0; }
     
     ret = sqlite3_create_function(
-        gethandle(env, nativeDB), name_bytes, -1, SQLITE_UTF16, NULL, NULL, NULL, NULL
+        db, name_bytes, -1, SQLITE_UTF16, NULL, NULL, NULL, NULL
     );
     freeUtf8Bytes(name_bytes);
 
@@ -1376,8 +1392,16 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1collation_1utf8(
 {
     jint ret = 0;
     char *name_bytes;
+    struct CollationData *coll;
 
-    struct CollationData *coll = (struct CollationData*) malloc(sizeof(struct CollationData));
+    sqlite3 *db = gethandle(env, this);
+    if (!db)
+    {
+        throwex_db_closed(env);
+        return 0;
+    }
+
+    coll = (struct CollationData*) malloc(sizeof(struct CollationData));
 
     if (!coll) { throwex_outofmemory(env); return 0; }
 
@@ -1385,10 +1409,10 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1collation_1utf8(
     (*env)->GetJavaVM(env, &coll->vm);
 
     utf8JavaByteArrayToUtf8Bytes(env, name, &name_bytes, NULL);
-    if (!name_bytes) { throwex_outofmemory(env); return 0; }
+    if (!name_bytes) { free_collation_func(coll); throwex_outofmemory(env); return 0; }
 
     ret = sqlite3_create_collation_v2(
-            gethandle(env, this),
+            db,
             name_bytes,            // collation name
             SQLITE_UTF16,          // preferred chars
             coll,
@@ -1407,11 +1431,18 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_destroy_1collation_1utf8(
     jint ret = 0;
     char *name_bytes;
 
+    sqlite3 *db = gethandle(env, this);
+    if (!db)
+    {
+        throwex_db_closed(env);
+        return 0;
+    }
+
     utf8JavaByteArrayToUtf8Bytes(env, name, &name_bytes, NULL);
     if (!name_bytes) { throwex_outofmemory(env); return 0; }
 
     ret = sqlite3_create_collation(
-            gethandle(env, this), name_bytes, SQLITE_UTF16, 0, 0
+            db, name_bytes, SQLITE_UTF16, 0, 0
     );
     freeUtf8Bytes(name_bytes);
 
@@ -1808,11 +1839,15 @@ static void clear_update_listener(JNIEnv *env, jobject nativeDB){
 }
 
 JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB_set_1update_1listener(JNIEnv *env, jobject nativeDB, jboolean enabled) {
+    sqlite3 *db = gethandle(env, nativeDB);
+    // the Java methods do not declare SQLException, and a closed database has no hook to change
+    if (!db) return;
+
     if (enabled) {
         struct UpdateHandlerContext* update_handler_context = (struct UpdateHandlerContext*) malloc(sizeof(struct UpdateHandlerContext));
         update_handler_context->handler = (*env)->NewGlobalRef(env, nativeDB);
         (*env)->GetJavaVM(env, &update_handler_context->vm);
-        sqlite3_update_hook(gethandle(env, nativeDB), &update_hook, update_handler_context);
+        sqlite3_update_hook(db, &update_hook, update_handler_context);
         set_new_handler(env, nativeDB, db_updateListener, update_handler_context, &free_update_handler);
     } else {
         clear_update_listener(env, nativeDB);
@@ -1855,6 +1890,9 @@ void clear_commit_listener(JNIEnv *env, jobject nativeDB, sqlite3 *db) {
 
 JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB_set_1commit_1listener(JNIEnv *env, jobject nativeDB, jboolean enabled) {
     sqlite3 *db = gethandle(env, nativeDB);
+    // the Java methods do not declare SQLException, and a closed database has no hook to change
+    if (!db) return;
+
     if (enabled) {
         struct CommitHandlerContext *commit_handler_context = (struct CommitHandlerContext*) malloc(sizeof(struct CommitHandlerContext));
         commit_handler_context->handler = (*env)->NewGlobalRef(env, nativeDB);
