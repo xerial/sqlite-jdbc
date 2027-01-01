@@ -1,6 +1,7 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.data.Offset.offset;
 
 import java.lang.ref.WeakReference;
@@ -13,6 +14,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -369,6 +371,56 @@ public class UDFTest {
             if (refs.stream().anyMatch(ref -> ref.get() == null)) return true;
         }
         return false;
+    }
+
+    private void assertAggregateFails(Callable<Object> clone, String message) throws SQLException {
+        int[] calls = {0};
+        Function.create(
+                conn,
+                "uncloneable",
+                new Function.Aggregate() {
+                    @Override
+                    protected void xStep() {
+                        calls[0]++;
+                    }
+
+                    @Override
+                    protected void xFinal() throws SQLException {
+                        calls[0]++;
+                        result(1);
+                    }
+
+                    @Override
+                    public Object clone() {
+                        try {
+                            return clone.call();
+                        } catch (Exception e) {
+                            throw new IllegalStateException(e.getMessage());
+                        }
+                    }
+                });
+        stat.executeUpdate("create table t (c1);");
+        stat.executeUpdate("insert into t values (1), (2);");
+
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(() -> stat.executeQuery("select uncloneable(c1) from t;"))
+                .withMessageContaining(message);
+        // the instance that was registered must not be used in place of a clone
+        assertThat(calls[0]).isEqualTo(0);
+    }
+
+    @Test
+    public void aggregateCloneThrows() throws SQLException {
+        assertAggregateFails(
+                () -> {
+                    throw new Exception("no clone");
+                },
+                "no clone");
+    }
+
+    @Test
+    public void aggregateCloneReturnsNull() throws SQLException {
+        assertAggregateFails(() -> null, "failed to clone");
     }
 
     @Test

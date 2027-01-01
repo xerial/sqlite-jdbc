@@ -1,9 +1,11 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.io.File;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedList;
@@ -133,6 +135,53 @@ public class ListenerTest {
         connectionOne.removeCommitListener(commitListener2);
         connectionTwo.removeUpdateListener(listener2);
         connectionTwo.removeCommitListener(commitListener2);
+    }
+
+    /**
+     * Tests that an exception thrown by an update listener reaches the caller, without disturbing
+     * the callbacks that run during the rest of the statement
+     *
+     * @throws Exception on test failure
+     */
+    @Test
+    public void testThrowingUpdateListener() throws Exception {
+        Collation.create(
+                connectionOne,
+                "REVERSE",
+                new Collation() {
+                    @Override
+                    protected int xCompare(String str1, String str2) {
+                        return str2.compareTo(str1);
+                    }
+                });
+        List<Long> updates = new ArrayList<>();
+        CountingSQLiteCommitListener commitListener = new CountingSQLiteCommitListener();
+
+        try (Statement statement = connectionOne.createStatement()) {
+            statement.execute("CREATE INDEX idx ON sample (description COLLATE REVERSE)");
+            connectionOne.addCommitListener(commitListener);
+            connectionOne.addUpdateListener(
+                    (type, database, table, rowId) -> {
+                        updates.add(rowId);
+                        throw new IllegalStateException("row " + rowId);
+                    });
+
+            assertThatExceptionOfType(IllegalStateException.class)
+                    .isThrownBy(
+                            () ->
+                                    statement.execute(
+                                            "INSERT INTO sample (description) VALUES ('b'), ('a'), ('c')"))
+                    .withMessage("row 1");
+
+            assertThat(updates).containsExactly(1L, 2L, 3L);
+            assertThat(commitListener.getNumCommits()).isEqualTo(1);
+            try (ResultSet rs = statement.executeQuery("SELECT count(*) FROM sample")) {
+                assertThat(rs.getInt(1)).isEqualTo(3);
+            }
+            try (ResultSet rs = statement.executeQuery("PRAGMA integrity_check")) {
+                assertThat(rs.getString(1)).isEqualTo("ok");
+            }
+        }
     }
 
     /** A simple update listener that simply records the events that were updated. */
