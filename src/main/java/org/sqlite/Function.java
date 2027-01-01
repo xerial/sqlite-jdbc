@@ -125,6 +125,9 @@ public abstract class Function {
         if (!(conn instanceof SQLiteConnection)) {
             throw new SQLException("connection must be to an SQLite db");
         }
+        if (conn.isClosed()) {
+            throw new SQLException("connection closed");
+        }
         ((SQLiteConnection) conn).getDatabase().destroy_function(name);
     }
 
@@ -295,7 +298,7 @@ public abstract class Function {
         if (conn == null || conn.getDatabase() == null || value == 0) {
             throw new SQLException("not in value access state");
         }
-        if (arg >= args) {
+        if (arg < 0 || arg >= args) {
             throw new SQLException("arg " + arg + " out bounds [0," + args + ")");
         }
     }

@@ -1,6 +1,7 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.data.Offset.offset;
 
 import java.lang.ref.WeakReference;
@@ -442,6 +443,32 @@ public class UDFTest {
 
         Function.destroy(conn, "f1");
         Function.destroy(conn, "f1");
+    }
+
+    @Test
+    public void destroyOnClosedConnection() throws SQLException {
+        conn.close();
+
+        assertThatThrownBy(() -> Function.destroy(conn, "f1"))
+                .isInstanceOf(SQLException.class)
+                .hasMessage("connection closed");
+    }
+
+    @Test
+    public void negativeArgIndex() throws SQLException {
+        Function.create(
+                conn,
+                "f1",
+                new Function() {
+                    @Override
+                    public void xFunc() throws SQLException {
+                        result(value_type(-1));
+                    }
+                });
+
+        assertThatThrownBy(() -> stat.executeQuery("select f1(1);"))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("arg -1 out bounds [0,1)");
     }
 
     @Test

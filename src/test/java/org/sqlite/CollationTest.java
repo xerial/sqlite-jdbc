@@ -1,6 +1,7 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.lang.ref.WeakReference;
 import java.sql.Connection;
@@ -252,5 +253,14 @@ public class CollationTest {
 
         Collation.destroy(conn, "c1");
         Collation.destroy(conn, "c1");
+    }
+
+    @Test
+    public void destroyOnClosedConnection() throws SQLException {
+        conn.close();
+
+        assertThatThrownBy(() -> Collation.destroy(conn, "c1"))
+                .isInstanceOf(SQLException.class)
+                .hasMessage("connection closed");
     }
 }
