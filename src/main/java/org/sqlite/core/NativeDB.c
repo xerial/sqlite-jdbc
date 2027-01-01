@@ -93,6 +93,9 @@ static void throwex(JNIEnv *env, jobject this)
 
 static void throwex_errorcode(JNIEnv *env, jobject this, int errorCode)
 {
+    // A callback has already thrown, which is why SQLite failed
+    if ((*env)->ExceptionCheck(env)) return;
+
     (*env)->CallVoidMethod(env, this, mth_throwexcode, (jint) errorCode);
 }
 
@@ -171,6 +174,7 @@ static jbyteArray stringToUtf8ByteArray(JNIEnv *env, jstring str)
     jobject result;
 
     result = (*env)->CallStaticObjectMethod(env, dbclass, mth_stringToUtf8ByteArray, str);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return NULL; }
 
     return (jbyteArray) result;
 }
@@ -237,6 +241,55 @@ static sqlite3_mutex * interrupt_mutex(void)
     return sqlite3_mutex_alloc(SQLITE_MUTEX_STATIC_APP1);
 }
 
+// SQLite goes on after a callback has thrown, and may call back again before it returns to Java.
+// No Java code may run while an exception is pending, so each callback sets the earlier exception
+// aside first and restores it at the end.
+static jthrowable suspend_exception(JNIEnv *env)
+{
+    jthrowable earlier = (*env)->ExceptionOccurred(env);
+    if (earlier) (*env)->ExceptionClear(env);
+    return earlier;
+}
+
+/* Restores the exception set aside by suspend_exception(), if any.
+ * Returns whether the Java code called in between has thrown. */
+static int resume_exception(JNIEnv *env, jthrowable earlier)
+{
+    int thrown = (*env)->ExceptionCheck(env);
+    if (earlier) {
+        if (thrown) (*env)->ExceptionClear(env);
+        (*env)->Throw(env, earlier);
+        (*env)->DeleteLocalRef(env, earlier);
+    }
+    return thrown;
+}
+
+// Attached to the connection when it is opened, and freed by SQLite when it is closed
+struct ConnectionState {
+    int collation_failed;                         // a comparison has thrown during the current call
+    struct CommitHandlerContext *commit_listener; // NULL if there is none
+};
+
+#define CONNECTION_STATE "org.sqlite.core.NativeDB"
+
+static struct ConnectionState * connection_state(sqlite3 *db)
+{
+    return (struct ConnectionState*) sqlite3_get_clientdata(db, CONNECTION_STATE);
+}
+
+/* To be called with the exception still pending, before the native method that ran SQLite returns.
+ * stmt is the statement if it has not run to completion, otherwise NULL. */
+static void end_failed_collation(sqlite3 *db, sqlite3_stmt *stmt)
+{
+    struct ConnectionState *state = connection_state(db);
+    if (!state->collation_failed) return;
+
+    // INSERT ... RETURNING has written its rows, but only commits once it is reset
+    if (stmt && !sqlite3_stmt_readonly(stmt)) sqlite3_reset(stmt);
+
+    state->collation_failed = 0;
+}
+
 struct BusyHandlerContext {
     JavaVM * vm;
     jobject obj;
@@ -262,6 +315,7 @@ static void set_new_handler(JNIEnv *env, jobject nativeDB, jfieldID handlerField
 struct CollationData {
     JavaVM *vm;
     jobject func;
+    struct ConnectionState *state;
 };
 
 // User Defined Function SUPPORT ////////////////////////////////////
@@ -303,6 +357,7 @@ static void xFunc_error(sqlite3_context *context, JNIEnv *env)
     (*env)->ExceptionClear(env);
 
     msg = (jstring)(*env)->CallObjectMethod(env, ex, exp_msg);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); msg = 0; }
     if (!msg) { sqlite3_result_error(context, "unknown error", 13); return; }
 
     stringToUtf8Bytes(env, msg, &msg_bytes, &msg_nbytes);
@@ -322,11 +377,14 @@ static void xCall(
 {
     JNIEnv *env = 0;
     struct UDFData *udf = 0;
+    jthrowable earlier;
 
     udf = (struct UDFData*)sqlite3_user_data(context);
     assert(udf);
     (*udf->vm)->AttachCurrentThread(udf->vm, (void **)&env, 0);
     if (!func) func = udf->func;
+
+    earlier = suspend_exception(env);
 
     (*env)->SetLongField(env, func, func_context, fromref(context));
     (*env)->SetLongField(env, func, func_value, value ? fromref(value) : 0);
@@ -342,6 +400,8 @@ static void xCall(
     (*env)->SetLongField(env, func, func_context, 0);
     (*env)->SetLongField(env, func, func_value, 0);
     (*env)->SetIntField(env, func, func_args, 0);
+
+    resume_exception(env, earlier);
 }
 
 
@@ -353,20 +413,30 @@ void xFunc(sqlite3_context *context, int args, sqlite3_value** value)
     xCall(context, args, value, 0, fmethod);
 }
 
+/* If 0 is returned, the error has been reported to SQLite. */
 static jobject* get_initialized_udf_context(sqlite3_context *context) {
     // clone the Function.Aggregate instance and store a pointer
     // in SQLite's aggregate_context (clean up in xFinal)
     jobject *func = sqlite3_aggregate_context(context, sizeof(jobject));
+    if (!func) { sqlite3_result_error_nomem(context); return 0; }
+
     if (!*func) {
         JNIEnv *env;
         struct UDFData *udf = (struct UDFData*)sqlite3_user_data(context);
         (*udf->vm)->AttachCurrentThread(udf->vm, (void **)&env, 0);
 
+        jthrowable earlier = suspend_exception(env);
         jobject clone = (*env)->CallObjectMethod(env, udf->func, aclone);
-        *func = (*env)->NewGlobalRef(env, clone);
-        (*env)->DeleteLocalRef(env, clone);
+        if ((*env)->ExceptionCheck(env)) {
+            xFunc_error(context, env);
+        } else {
+            *func = (*env)->NewGlobalRef(env, clone);
+            (*env)->DeleteLocalRef(env, clone);
+            if (!*func) sqlite3_result_error(context, "failed to clone the aggregate function", -1);
+        }
+        resume_exception(env, earlier);
     }
-    return func;
+    return *func ? func : 0;
 }
 
 void xStep(sqlite3_context *context, int args, sqlite3_value** value)
@@ -374,6 +444,7 @@ void xStep(sqlite3_context *context, int args, sqlite3_value** value)
     // clone the Function.Aggregate instance and store a pointer
     // in SQLite's aggregate_context (clean up in xFinal)
     jobject *func = get_initialized_udf_context(context);
+    if (!func) return;
     xCall(context, args, value, *func, mth_aggr_xstep);
 }
 
@@ -417,6 +488,7 @@ void xFinal(sqlite3_context *context)
 
     // func may not have been allocated if xStep never ran
     jobject *func = get_initialized_udf_context(context);
+    if (!func) return;
     xCall(context, 0, 0, *func, mth_aggr_xfinal);
 
     // clean up Function.Aggregate instance
@@ -427,20 +499,33 @@ int xCompare(void* context, int len1, const void* str1, int len2, const void* st
 {
     JNIEnv *env;
     struct CollationData *coll = (struct CollationData*)context;
+    jthrowable earlier;
+    int ret = 0;
+
+    // SQLite has no way to report an error from here and keeps comparing. The result does not
+    // matter any more, because commit_hook() refuses to commit what the statement has written.
+    if (coll->state->collation_failed) return 0;
+
     (*coll->vm)->AttachCurrentThread(coll->vm, (void **)&env, 0);
+    earlier = suspend_exception(env);
 
     // According to https://bugs.openjdk.java.net/browse/JDK-8163861 the len param of NewString
     // expects a length in terms of code unit. Being UTF-16, code unit is 16 bits
     // SQLite pass the length in bytes for len1 and len2, which is 8 bits
     jstring jstr1 = (*env)->NewString(env, str1, len1 / 2);
-    jstring jstr2 = (*env)->NewString(env, str2, len2 / 2);
+    jstring jstr2 = jstr1 ? (*env)->NewString(env, str2, len2 / 2) : NULL;
 
     // xCompare runs inside a native call such as step(), so local references are only released
     // when that call returns. Delete them here, otherwise every compared string stays reachable
     // until the whole sort is done.
-    int ret = (*env)->CallIntMethod(env, coll->func, mth_compare, jstr1, jstr2);
+    if (jstr1 && jstr2) ret = (*env)->CallIntMethod(env, coll->func, mth_compare, jstr1, jstr2);
     (*env)->DeleteLocalRef(env, jstr1);
     (*env)->DeleteLocalRef(env, jstr2);
+
+    if (resume_exception(env, earlier)) {
+        coll->state->collation_failed = 1;
+        return 0;
+    }
     return ret;
 }
 
@@ -577,6 +662,20 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_enable_1load_1extension(
 }
 
 
+static int commit_hook(void *context);
+
+static int init_connection_state(sqlite3 *db)
+{
+    int ret;
+    struct ConnectionState *state = sqlite3_malloc(sizeof(struct ConnectionState));
+    if (!state) return SQLITE_NOMEM;
+    memset(state, 0, sizeof(struct ConnectionState));
+
+    ret = sqlite3_set_clientdata(db, CONNECTION_STATE, state, sqlite3_free);
+    if (ret == SQLITE_OK) sqlite3_commit_hook(db, &commit_hook, state);
+    return ret;
+}
+
 JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB__1open_1utf8(
         JNIEnv *env, jobject this, jbyteArray file, jint flags)
 {
@@ -601,6 +700,13 @@ JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB__1open_1utf8(
         ret = sqlite3_extended_errcode(db);
         throwex_errorcode(env, this, ret);
         sethandle(env, this, 0); // The handle is needed for throwex_errorcode
+        sqlite3_close(db);
+        return;
+    }
+
+    if (init_connection_state(db) != SQLITE_OK) {
+        throwex_outofmemory(env);
+        sethandle(env, this, 0);
         sqlite3_close(db);
         return;
     }
@@ -646,10 +752,14 @@ int busyHandlerCallBack(void* callback, int nbPrevInvok) {
     struct BusyHandlerContext *busyHandlerContext = (struct BusyHandlerContext*) callback;
     (*(busyHandlerContext->vm))->AttachCurrentThread(busyHandlerContext->vm, (void **)&env, 0);
 
-    return (*env)->CallIntMethod(env,
-                                 busyHandlerContext->obj,
-                                 bhandle_mth_callback,
-                                 nbPrevInvok);
+    jthrowable earlier = suspend_exception(env);
+    jint rv = (*env)->CallIntMethod(env,
+                                    busyHandlerContext->obj,
+                                    bhandle_mth_callback,
+                                    nbPrevInvok);
+
+    // stop waiting for the lock if the handler has thrown
+    return resume_exception(env, earlier) ? 0 : rv;
 }
 
 void change_busy_handler(JNIEnv *env, jobject nativeDB, jobject busyHandler)
@@ -707,6 +817,12 @@ JNIEXPORT jlong JNICALL Java_org_sqlite_core_NativeDB_prepare_1utf8(
     status = sqlite3_prepare_v2(db, sql_bytes, sql_nbytes, &stmt, 0);
     freeUtf8Bytes(sql_bytes);
 
+    if ((*env)->ExceptionCheck(env)) {
+        // A callback has thrown. Java never gets to see the statement, so it has to be freed here.
+        if (status == SQLITE_OK) sqlite3_finalize(stmt);
+        end_failed_collation(db, NULL);
+        return fromref(0);
+    }
     if (status != SQLITE_OK) {
         throwex_errorcode(env, this, status);
         return fromref(0);
@@ -737,6 +853,8 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB__1exec_1utf8(
 
     status = sqlite3_exec(db, sql_bytes, 0, 0, NULL);
     freeUtf8Bytes(sql_bytes);
+
+    if ((*env)->ExceptionCheck(env)) end_failed_collation(db, NULL);
 
     if (status != SQLITE_OK) {
         throwex_errorcode(env, this, status);
@@ -811,13 +929,22 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_finalize(
 JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_step(
         JNIEnv *env, jobject this, jlong stmt)
 {
+    int status;
+
     if (!stmt)
     {
         throwex_stmt_finalized(env);
         return SQLITE_MISUSE;
     }
 
-    return sqlite3_step(toref(stmt));
+    status = sqlite3_step(toref(stmt));
+
+    if ((*env)->ExceptionCheck(env)) {
+        end_failed_collation(sqlite3_db_handle(toref(stmt)),
+                             status == SQLITE_ROW ? toref(stmt) : NULL);
+    }
+
+    return status;
 }
 
 JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_reset(
@@ -1382,6 +1509,7 @@ JNIEXPORT jint JNICALL Java_org_sqlite_core_NativeDB_create_1collation_1utf8(
     if (!coll) { throwex_outofmemory(env); return 0; }
 
     coll->func = (*env)->NewGlobalRef(env, func);
+    coll->state = connection_state(gethandle(env, this));
     (*env)->GetJavaVM(env, &coll->vm);
 
     utf8JavaByteArrayToUtf8Bytes(env, name, &name_bytes, NULL);
@@ -1724,8 +1852,12 @@ static int progress_handler_function(void *ctx) {
     JNIEnv *env = 0;
     struct ProgressHandlerContext* progressHandlerContext = (struct ProgressHandlerContext*) ctx;
     (*progressHandlerContext->vm)->AttachCurrentThread(progressHandlerContext->vm, (void **)&env, 0);
+
+    jthrowable earlier = suspend_exception(env);
     jint rv = (*env)->CallIntMethod(env, progressHandlerContext->phandler, phandle_mth_progress);
-    return rv;
+
+    // interrupt the statement if the handler has thrown
+    return resume_exception(env, earlier) ? 1 : rv;
 }
 
 static void change_progress_handler(JNIEnv *env, jobject nativeDB, jobject progressHandler, jint vmCalls)
@@ -1787,13 +1919,19 @@ void update_hook(void *context, int type, char const *database, char const *tabl
     struct UpdateHandlerContext* update_handler_context = (struct UpdateHandlerContext*) context;
     (*update_handler_context->vm)->AttachCurrentThread(update_handler_context->vm, (void **)&env, 0);
 
-    jstring databaseString = (*env)->NewStringUTF(env, database);
-    jstring tableString    = (*env)->NewStringUTF(env, table);
+    jthrowable earlier = suspend_exception(env);
 
-    (*env)->CallVoidMethod(env, update_handler_context->handler, db_mth_onUpdate, type, databaseString, tableString, row);
+    jstring databaseString = (*env)->NewStringUTF(env, database);
+    jstring tableString    = databaseString ? (*env)->NewStringUTF(env, table) : NULL;
+
+    if (databaseString && tableString) {
+        (*env)->CallVoidMethod(env, update_handler_context->handler, db_mth_onUpdate, type, databaseString, tableString, row);
+    }
 
     (*env)->DeleteLocalRef(env, databaseString);
     (*env)->DeleteLocalRef(env, tableString);
+
+    resume_exception(env, earlier);
 }
 
 static void free_update_handler(JNIEnv *env, void *ctx) {
@@ -1826,19 +1964,28 @@ struct CommitHandlerContext {
     jobject handler;
 };
 
-int commit_hook(void *context) {
-    struct CommitHandlerContext *commit_handler_context = (struct CommitHandlerContext*) context;
+static void call_commit_listener(struct CommitHandlerContext *commit_handler_context, jboolean commit) {
     JNIEnv *env = 0;
     (*commit_handler_context->vm)->AttachCurrentThread(commit_handler_context->vm, (void **)&env, 0);
-    (*env)->CallVoidMethod(env, commit_handler_context->handler, db_mth_onCommit, 1);
+
+    jthrowable earlier = suspend_exception(env);
+    (*env)->CallVoidMethod(env, commit_handler_context->handler, db_mth_onCommit, commit);
+    resume_exception(env, earlier);
+}
+
+// Installed for every connection, whether it has a commit listener or not
+static int commit_hook(void *context) {
+    struct ConnectionState *state = (struct ConnectionState*) context;
+
+    // The rows or index entries just written may be in the wrong order, have them rolled back
+    if (state->collation_failed) return 1;
+
+    if (state->commit_listener) call_commit_listener(state->commit_listener, JNI_TRUE);
     return 0;
 }
 
 void rollback_hook(void *context) {
-    struct CommitHandlerContext *commit_handler_context = (struct CommitHandlerContext*) context;
-    JNIEnv *env = 0;
-    (*commit_handler_context->vm)->AttachCurrentThread(commit_handler_context->vm, (void **)&env, 0);
-    (*env)->CallVoidMethod(env, commit_handler_context->handler, db_mth_onCommit, 0);
+    call_commit_listener((struct CommitHandlerContext*) context, JNI_FALSE);
 }
 
 static void freeCommitHandlerCtx(JNIEnv *env, void *ctx) {
@@ -1848,7 +1995,7 @@ static void freeCommitHandlerCtx(JNIEnv *env, void *ctx) {
 }
 
 void clear_commit_listener(JNIEnv *env, jobject nativeDB, sqlite3 *db) {
-    sqlite3_commit_hook(db, NULL, NULL);
+    connection_state(db)->commit_listener = NULL;
     sqlite3_rollback_hook(db, NULL, NULL);
     set_new_handler(env, nativeDB, db_commitListener, NULL, freeCommitHandlerCtx);
 }
@@ -1859,7 +2006,9 @@ JNIEXPORT void JNICALL Java_org_sqlite_core_NativeDB_set_1commit_1listener(JNIEn
         struct CommitHandlerContext *commit_handler_context = (struct CommitHandlerContext*) malloc(sizeof(struct CommitHandlerContext));
         commit_handler_context->handler = (*env)->NewGlobalRef(env, nativeDB);
         (*env)->GetJavaVM(env, &commit_handler_context->vm);
-        sqlite3_commit_hook(db, &commit_hook, commit_handler_context);
+        connection_state(db)->commit_listener = commit_handler_context;
+        // a loaded extension may have replaced the hook since the connection was opened
+        sqlite3_commit_hook(db, &commit_hook, connection_state(db));
         sqlite3_rollback_hook(db, &rollback_hook, commit_handler_context);
         set_new_handler(env, nativeDB, db_commitListener, commit_handler_context, freeCommitHandlerCtx);
     } else {

@@ -1,6 +1,7 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.nio.file.Path;
@@ -104,6 +105,33 @@ public class BusyHandlerTest {
         while (i < 5) {
             stat.execute("insert into foo (id) values (" + i + ")");
             i++;
+        }
+    }
+
+    @Test
+    public void throwingBusyHandlerGivesUp() throws Exception {
+        final int[] calls = {0};
+        stat.executeUpdate("create table foo (id integer);");
+        stat.execute("begin immediate;");
+
+        try (Connection localConn = createConnection(0);
+                Statement localStat = localConn.createStatement()) {
+            BusyHandler.setHandler(
+                    localConn,
+                    new BusyHandler() {
+                        @Override
+                        protected int callback(int nbPrevInvok) throws SQLException {
+                            calls[0]++;
+                            throw new SQLException("give up");
+                        }
+                    });
+
+            assertThatExceptionOfType(SQLException.class)
+                    .isThrownBy(() -> localStat.executeUpdate("insert into foo values (1);"))
+                    .withMessage("give up");
+            assertThat(calls[0]).isEqualTo(1);
+        } finally {
+            stat.execute("rollback;");
         }
     }
 

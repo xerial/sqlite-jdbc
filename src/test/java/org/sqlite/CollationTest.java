@@ -1,10 +1,12 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.lang.ref.WeakReference;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -252,5 +254,128 @@ public class CollationTest {
 
         Collation.destroy(conn, "c1");
         Collation.destroy(conn, "c1");
+    }
+
+    /** Orders numbers, and throws a NumberFormatException for any other text. */
+    private static class NumericCollation extends Collation {
+        private int failures = 0;
+
+        @Override
+        protected int xCompare(String str1, String str2) {
+            try {
+                return Integer.compare(Integer.parseInt(str1), Integer.parseInt(str2));
+            } catch (NumberFormatException e) {
+                failures++;
+                throw e;
+            }
+        }
+    }
+
+    private NumericCollation createNumericTable() throws SQLException {
+        NumericCollation collation = new NumericCollation();
+        Collation.create(conn, "NUMERIC_TEXT", collation);
+        stat.executeUpdate("create table t (c1 text collate NUMERIC_TEXT);");
+        stat.executeUpdate("create index t_c1 on t (c1);");
+        stat.executeUpdate(
+                "with recursive r(i) as (select 100 union all select i + 1 from r where i < 299)"
+                        + " insert into t select i from r;");
+        return collation;
+    }
+
+    private void assertIntactTable(int rows) throws SQLException {
+        try (ResultSet rs = stat.executeQuery("select count(*) from t;")) {
+            assertThat(rs.getInt(1)).isEqualTo(rows);
+        }
+        try (ResultSet rs = stat.executeQuery("pragma integrity_check;")) {
+            assertThat(rs.getString(1)).isEqualTo("ok");
+        }
+    }
+
+    @Test
+    public void throwingCollationRollsBackInsert() throws SQLException {
+        NumericCollation collation = createNumericTable();
+
+        assertThatExceptionOfType(NumberFormatException.class)
+                .isThrownBy(
+                        () -> stat.executeUpdate("insert into t values ('500'), ('abc'), ('501');"))
+                .withMessageContaining("abc");
+        assertThat(collation.failures).isEqualTo(1);
+
+        // the next statement is not affected
+        stat.executeUpdate("insert into t values ('502');");
+        assertIntactTable(201);
+    }
+
+    @Test
+    public void throwingCollationRollsBackInsertReturning() throws SQLException {
+        createNumericTable();
+
+        assertThatExceptionOfType(NumberFormatException.class)
+                .isThrownBy(() -> stat.executeQuery("insert into t values ('abc') returning c1;"));
+
+        assertIntactTable(200);
+    }
+
+    @Test
+    public void throwingCollationNotifiesListenersOfRollback() throws SQLException {
+        createNumericTable();
+        List<String> events = new ArrayList<>();
+        ((SQLiteConnection) conn)
+                .addCommitListener(
+                        new SQLiteCommitListener() {
+                            @Override
+                            public void onCommit() {
+                                events.add("commit");
+                            }
+
+                            @Override
+                            public void onRollback() {
+                                events.add("rollback");
+                            }
+                        });
+
+        assertThatExceptionOfType(NumberFormatException.class)
+                .isThrownBy(() -> stat.executeUpdate("insert into t values ('abc');"));
+        stat.executeUpdate("insert into t values ('500');");
+
+        assertThat(events).containsExactly("rollback", "commit");
+    }
+
+    @Test
+    public void throwingCollationStopsSort() throws SQLException {
+        NumericCollation collation = createNumericTable();
+        stat.executeUpdate("create table u (c1);");
+        stat.executeUpdate("insert into u values ('3'), ('abc'), ('1'), ('def'), ('2');");
+
+        assertThatExceptionOfType(NumberFormatException.class)
+                .isThrownBy(
+                        () ->
+                                stat.executeQuery(
+                                        "select c1 from u order by c1 collate NUMERIC_TEXT;"));
+        assertThat(collation.failures).isEqualTo(1);
+
+        // nothing was written, so there is nothing to refuse later on
+        stat.executeUpdate("insert into t values ('500');");
+        assertIntactTable(201);
+    }
+
+    @Test
+    public void throwingCollationDuringPrepareDoesNotLeakStatement() throws SQLException {
+        createNumericTable();
+        // SQLite compares the constants with the sampled index entries to plan the query
+        stat.executeUpdate("analyze;");
+
+        assertThatExceptionOfType(NumberFormatException.class)
+                .isThrownBy(
+                        () -> {
+                            try (PreparedStatement prep =
+                                    conn.prepareStatement(
+                                            "select * from t where c1 > 'abc' and c1 < 'abd';")) {
+                                prep.executeQuery();
+                            }
+                        });
+
+        // fails if a statement is left open
+        conn.close();
     }
 }

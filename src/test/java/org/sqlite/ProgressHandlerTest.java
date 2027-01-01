@@ -1,6 +1,7 @@
 package org.sqlite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.fail;
 
 import java.sql.Connection;
@@ -97,6 +98,30 @@ public class ProgressHandlerTest {
         }
         // Progress function throws, not reached
         fail("Progress function throws, not reached");
+    }
+
+    @Test
+    public void throwingProgressHandlerInterruptsStatement() throws Exception {
+        final int[] calls = {0};
+        ProgressHandler.setHandler(
+                conn,
+                1000,
+                new ProgressHandler() {
+                    @Override
+                    protected int progress() throws SQLException {
+                        calls[0]++;
+                        throw new SQLException("stop");
+                    }
+                });
+
+        assertThatExceptionOfType(SQLException.class)
+                .isThrownBy(
+                        () ->
+                                stat.executeQuery(
+                                        "with recursive r(i) as (select 1 union all select i + 1 from r where i < 100000)"
+                                                + " select count(*) from r;"))
+                .withMessage("stop");
+        assertThat(calls[0]).isEqualTo(1);
     }
 
     /**
